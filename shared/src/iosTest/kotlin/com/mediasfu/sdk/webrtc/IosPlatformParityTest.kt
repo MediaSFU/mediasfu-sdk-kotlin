@@ -117,7 +117,8 @@ class IosPlatformParityTest {
         val expectedSupport = UIDevice.currentDevice.systemVersion
             .substringBefore('.')
             .toIntOrNull()
-            ?.let { it >= 15 } == true
+            ?.let { it >= 15 } == true &&
+            IOSVirtualBackgroundProcessor.sharedCiContext != null
 
         assertEquals(expectedSupport, VirtualBackgroundProcessorFactory.isSupported())
     }
@@ -139,13 +140,19 @@ class IosPlatformParityTest {
         val devices = IOSWebRtcDevice.getInstance().enumerateDevices()
 
         assertTrue(devices.any { it.kind == "audioinput" && it.deviceId == "default_audio_input" })
-        assertTrue(devices.any { it.kind == "audiooutput" && it.deviceId == "audio_output_speaker" })
-        assertTrue(devices.any { it.kind == "audiooutput" && it.deviceId == "audio_output_bluetooth" })
-        assertTrue(devices.any { it.kind == "audiooutput" && it.deviceId == "audio_output_wired" })
-        assertTrue(devices.any { it.kind == "audiooutput" && it.deviceId == "audio_output_usb" })
-        assertTrue(devices.any { it.kind == "audiooutput" && it.deviceId == "audio_output_airplay" })
-        assertTrue(devices.any { it.kind == "audiooutput" && it.deviceId == "audio_output_hdmi" })
-        assertTrue(devices.any { it.kind == "audiooutput" && it.deviceId == "audio_output_car" })
+        // The outputs setAudioOutputDevice can route. USB, AirPlay, HDMI and CarPlay are chosen by the system
+        // route picker, not by id, so they are not listed.
+        val outputs = devices.filter { it.kind == "audiooutput" }.map { it.deviceId }.toSet()
+        assertEquals(
+            setOf(
+                "audio_output_default",
+                "audio_output_speaker",
+                "audio_output_earpiece",
+                "audio_output_bluetooth",
+                "audio_output_wired"
+            ),
+            outputs
+        )
     }
 
     @Test

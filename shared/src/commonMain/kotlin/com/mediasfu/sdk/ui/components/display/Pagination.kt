@@ -345,6 +345,15 @@ fun Pagination.renderCompose() {
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
+                            // breakout-rooms-v2: the time left next to the participant's own room (red in the last
+                            // minute; a lighter red on the active, coloured button).
+                            if (icon == Icons.Default.MeetingRoom) {
+                                com.mediasfu.sdk.ui.components.breakout.BreakoutCountdown(
+                                    style = androidx.compose.ui.text.TextStyle(fontSize = 12.sp),
+                                    color = textColor,
+                                    warningColor = if (isActive) Color(0xFFFFC9C9) else lockedColor
+                                )
+                            }
                         }
                     } else {
                         // Regular page number

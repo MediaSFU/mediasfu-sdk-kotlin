@@ -25,6 +25,20 @@ static char* media_sfu_operation_backend_invoke(
     const char* operationName,
     const char* payloadJson);
 
+static int media_sfu_operation_backend_copy_remote_video_frame(
+    void* installContext,
+    void* backendEngine,
+    const char* remoteProducerId,
+    void* destinationBuffer,
+    int destinationCapacity);
+
+static int media_sfu_operation_backend_copy_local_video_frame(
+    void* installContext,
+    void* backendEngine,
+    const char* trackKind,
+    void* destinationBuffer,
+    int destinationCapacity);
+
 static const char* media_sfu_operation_backend_describe(
     void* installContext);
 
@@ -33,12 +47,16 @@ static const MediaSfuUnityWebRtcBackend MEDIA_SFU_OPERATION_WRAPPER_BACKEND =
     media_sfu_operation_backend_create_engine,
     media_sfu_operation_backend_destroy_engine,
     media_sfu_operation_backend_invoke,
-    media_sfu_operation_backend_describe
+    media_sfu_operation_backend_describe,
+    media_sfu_operation_backend_copy_remote_video_frame,
+    media_sfu_operation_backend_copy_local_video_frame
 };
 
 static MediaSfuUnityOperationBackendInstallState g_operation_backend_install_state = { NULL, NULL };
 
 static const char* MEDIA_SFU_OPERATION_LOAD_DEVICE_RTP_CAPABILITIES = "loadDeviceRtpCapabilities";
+static const char* MEDIA_SFU_OPERATION_GET_LOADED_DEVICE_RTP_CAPABILITIES = "getLoadedDeviceRtpCapabilities";
+static const char* MEDIA_SFU_OPERATION_DESCRIBE_BACKEND = "describeBackend";
 static const char* MEDIA_SFU_OPERATION_INITIALIZE_SEND_TRANSPORT = "initializeSendTransport";
 static const char* MEDIA_SFU_OPERATION_CREATE_SEND_TRANSPORT_CONNECT_PARAMETERS = "createSendTransportConnectParameters";
 static const char* MEDIA_SFU_OPERATION_COMPLETE_SEND_TRANSPORT_CONNECT = "completeSendTransportConnect";
@@ -51,7 +69,13 @@ static const char* MEDIA_SFU_OPERATION_INITIALIZE_RECEIVE_TRANSPORT = "initializ
 static const char* MEDIA_SFU_OPERATION_CREATE_RECEIVE_TRANSPORT_CONNECT_PARAMETERS = "createReceiveTransportConnectParameters";
 static const char* MEDIA_SFU_OPERATION_COMPLETE_RECEIVE_TRANSPORT_CONNECT = "completeReceiveTransportConnect";
 static const char* MEDIA_SFU_OPERATION_BIND_CONSUMER = "bindConsumer";
+static const char* MEDIA_SFU_OPERATION_GET_REMOTE_VIDEO_FRAME_METADATA = "getRemoteVideoFrameMetadata";
 static const char* MEDIA_SFU_OPERATION_CLOSE_CONSUMER = "closeConsumer";
+static const char* MEDIA_SFU_OPERATION_LIST_DEVICES = "listDevices";
+static const char* MEDIA_SFU_OPERATION_SET_VIDEO_DEVICE = "setVideoDevice";
+static const char* MEDIA_SFU_OPERATION_SET_AUDIO_INPUT_DEVICE = "setAudioInputDevice";
+static const char* MEDIA_SFU_OPERATION_SET_AUDIO_OUTPUT_DEVICE = "setAudioOutputDevice";
+static const char* MEDIA_SFU_OPERATION_GET_LOCAL_VIDEO_FRAME_METADATA = "getLocalVideoFrameMetadata";
 
 static const MediaSfuUnityOperationBackendInstallState* media_sfu_as_operation_install_state(
     void* installContext)
@@ -275,12 +299,32 @@ static char* media_sfu_operation_backend_invoke(
             "MediaSFU Unity operation backend received an empty operation name.");
     }
 
+    if (strcmp(operationName, MEDIA_SFU_OPERATION_DESCRIBE_BACKEND) == 0)
+    {
+        return media_sfu_operation_backend_invoke_json(
+            state,
+            backendEngine,
+            state->backend->describe_backend,
+            operationName,
+            payloadJson);
+    }
+
     if (strcmp(operationName, MEDIA_SFU_OPERATION_LOAD_DEVICE_RTP_CAPABILITIES) == 0)
     {
         return media_sfu_operation_backend_invoke_void(
             state,
             backendEngine,
             state->backend->load_device_rtp_capabilities,
+            operationName,
+            payloadJson);
+    }
+
+    if (strcmp(operationName, MEDIA_SFU_OPERATION_GET_LOADED_DEVICE_RTP_CAPABILITIES) == 0)
+    {
+        return media_sfu_operation_backend_invoke_json(
+            state,
+            backendEngine,
+            state->backend->get_loaded_device_rtp_capabilities,
             operationName,
             payloadJson);
     }
@@ -405,12 +449,72 @@ static char* media_sfu_operation_backend_invoke(
             payloadJson);
     }
 
+    if (strcmp(operationName, MEDIA_SFU_OPERATION_GET_REMOTE_VIDEO_FRAME_METADATA) == 0)
+    {
+        return media_sfu_operation_backend_invoke_json(
+            state,
+            backendEngine,
+            state->backend->get_remote_video_frame_metadata,
+            operationName,
+            payloadJson);
+    }
+
     if (strcmp(operationName, MEDIA_SFU_OPERATION_CLOSE_CONSUMER) == 0)
     {
         return media_sfu_operation_backend_invoke_void(
             state,
             backendEngine,
             state->backend->close_consumer,
+            operationName,
+            payloadJson);
+    }
+
+    if (strcmp(operationName, MEDIA_SFU_OPERATION_LIST_DEVICES) == 0)
+    {
+        return media_sfu_operation_backend_invoke_json(
+            state,
+            backendEngine,
+            state->backend->list_devices,
+            operationName,
+            payloadJson);
+    }
+
+    if (strcmp(operationName, MEDIA_SFU_OPERATION_SET_VIDEO_DEVICE) == 0)
+    {
+        return media_sfu_operation_backend_invoke_json(
+            state,
+            backendEngine,
+            state->backend->set_video_device,
+            operationName,
+            payloadJson);
+    }
+
+    if (strcmp(operationName, MEDIA_SFU_OPERATION_SET_AUDIO_INPUT_DEVICE) == 0)
+    {
+        return media_sfu_operation_backend_invoke_json(
+            state,
+            backendEngine,
+            state->backend->set_audio_input_device,
+            operationName,
+            payloadJson);
+    }
+
+    if (strcmp(operationName, MEDIA_SFU_OPERATION_SET_AUDIO_OUTPUT_DEVICE) == 0)
+    {
+        return media_sfu_operation_backend_invoke_json(
+            state,
+            backendEngine,
+            state->backend->set_audio_output_device,
+            operationName,
+            payloadJson);
+    }
+
+    if (strcmp(operationName, MEDIA_SFU_OPERATION_GET_LOCAL_VIDEO_FRAME_METADATA) == 0)
+    {
+        return media_sfu_operation_backend_invoke_json(
+            state,
+            backendEngine,
+            state->backend->get_local_video_frame_metadata,
             operationName,
             payloadJson);
     }
@@ -425,6 +529,54 @@ static char* media_sfu_operation_backend_invoke(
     return MediaSfuUnityCreateFailureResponse(
         "native_bridge_unknown_operation",
         detail);
+}
+
+static int media_sfu_operation_backend_copy_remote_video_frame(
+    void* installContext,
+    void* backendEngine,
+    const char* remoteProducerId,
+    void* destinationBuffer,
+    int destinationCapacity)
+{
+    const MediaSfuUnityOperationBackendInstallState* state = media_sfu_as_operation_install_state(installContext);
+
+    if (state == NULL ||
+        state->backend == NULL ||
+        state->backend->copy_remote_video_frame == NULL)
+    {
+        return 0;
+    }
+
+    return state->backend->copy_remote_video_frame(
+        state->install_context,
+        backendEngine,
+        remoteProducerId,
+        destinationBuffer,
+        destinationCapacity);
+}
+
+static int media_sfu_operation_backend_copy_local_video_frame(
+    void* installContext,
+    void* backendEngine,
+    const char* trackKind,
+    void* destinationBuffer,
+    int destinationCapacity)
+{
+    const MediaSfuUnityOperationBackendInstallState* state = media_sfu_as_operation_install_state(installContext);
+
+    if (state == NULL ||
+        state->backend == NULL ||
+        state->backend->copy_local_video_frame == NULL)
+    {
+        return 0;
+    }
+
+    return state->backend->copy_local_video_frame(
+        state->install_context,
+        backendEngine,
+        trackKind,
+        destinationBuffer,
+        destinationCapacity);
 }
 
 static const char* media_sfu_operation_backend_describe(

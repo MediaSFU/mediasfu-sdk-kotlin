@@ -43,7 +43,9 @@ static const MediaSfuUnityWebRtcBackend MEDIA_SFU_PLACEHOLDER_BACKEND =
     media_sfu_placeholder_create_engine,
     media_sfu_placeholder_destroy_engine,
     media_sfu_placeholder_invoke,
-    media_sfu_placeholder_describe
+    media_sfu_placeholder_describe,
+    NULL,
+    NULL
 };
 
 static MediaSfuUnityInstalledBackendState g_installed_backend = { NULL, NULL };
@@ -436,6 +438,52 @@ char* MediaSfuUnityInvokeWebRtcEngine(void* engineHandle, const char* operationN
     }
 
     return response;
+}
+
+int MediaSfuUnityCopyRemoteVideoFrame(
+    void* engineHandle,
+    const char* remoteProducerId,
+    void* destinationBuffer,
+    int destinationCapacity)
+{
+    MediaSfuUnityEngineState* state = (MediaSfuUnityEngineState*)engineHandle;
+
+    if (state == NULL ||
+        state->backend == NULL ||
+        state->backend->copy_remote_video_frame == NULL)
+    {
+        return 0;
+    }
+
+    return state->backend->copy_remote_video_frame(
+        state->install_context,
+        state->backend_engine,
+        remoteProducerId,
+        destinationBuffer,
+        destinationCapacity);
+}
+
+int MediaSfuUnityCopyLocalVideoFrame(
+    void* engineHandle,
+    const char* trackKind,
+    void* destinationBuffer,
+    int destinationCapacity)
+{
+    MediaSfuUnityEngineState* state = (MediaSfuUnityEngineState*)engineHandle;
+
+    if (state == NULL ||
+        state->backend == NULL ||
+        state->backend->copy_local_video_frame == NULL)
+    {
+        return 0;
+    }
+
+    return state->backend->copy_local_video_frame(
+        state->install_context,
+        state->backend_engine,
+        trackKind,
+        destinationBuffer,
+        destinationCapacity);
 }
 
 void MediaSfuUnityFreeString(char* responsePointer)

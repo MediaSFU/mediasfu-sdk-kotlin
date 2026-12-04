@@ -25,12 +25,29 @@ typedef char* (*MediaSfuUnityBackendInvokeFn)(
 typedef const char* (*MediaSfuUnityBackendDescribeFn)(
     void* installContext);
 
+typedef int (*MediaSfuUnityBackendCopyRemoteVideoFrameFn)(
+    void* installContext,
+    void* backendEngine,
+    const char* remoteProducerId,
+    void* destinationBuffer,
+    int destinationCapacity);
+
+typedef int (*MediaSfuUnityBackendCopyLocalVideoFrameFn)(
+    void* installContext,
+    void* backendEngine,
+    const char* trackKind,
+    void* destinationBuffer,
+    int destinationCapacity);
+
+/* New fields go at the end; a backend that leaves one NULL does not support it. */
 typedef struct MediaSfuUnityWebRtcBackend
 {
     MediaSfuUnityBackendCreateEngineFn create_engine;
     MediaSfuUnityBackendDestroyEngineFn destroy_engine;
     MediaSfuUnityBackendInvokeFn invoke;
     MediaSfuUnityBackendDescribeFn describe;
+    MediaSfuUnityBackendCopyRemoteVideoFrameFn copy_remote_video_frame;
+    MediaSfuUnityBackendCopyLocalVideoFrameFn copy_local_video_frame;
 } MediaSfuUnityWebRtcBackend;
 
 MEDIASFU_UNITY_BRIDGE_API void MediaSfuUnityInstallWebRtcBackend(

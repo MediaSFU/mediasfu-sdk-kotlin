@@ -81,12 +81,14 @@ fun participantRequested(options: ParticipantRequestedOptions) {
 
 data class PersonJoinedOptions(
     val name: String,
-    val showAlert: ShowAlert? = null
+    val showAlert: ShowAlert? = null,
+    /** Readable name to show instead of [name], when known. */
+    val displayName: String? = null
 )
 
 fun personJoined(options: PersonJoinedOptions) {
     options.showAlert?.invoke(
-        "${options.name} has joined the event.",
+        "${options.displayName?.trim()?.takeIf { it.isNotEmpty() } ?: options.name} has joined the event.",
         "success",
         3_000
     )

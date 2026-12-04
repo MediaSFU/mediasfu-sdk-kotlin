@@ -19,6 +19,12 @@ import com.mediasfu.sdk.model.Participant
 import com.mediasfu.sdk.ui.components.breakout.BreakoutParticipant
 import com.mediasfu.sdk.ui.components.breakout.BreakoutRoomsModalOptions
 import com.mediasfu.sdk.ui.components.breakout.validateBreakoutRooms
+import com.mediasfu.sdk.ui.components.breakout.BreakoutCountdown
+import com.mediasfu.sdk.methods.breakout_rooms_methods.BREAKOUT_DURATION_CHOICES
+import com.mediasfu.sdk.methods.breakout_rooms_methods.BreakoutTimer
+import com.mediasfu.sdk.methods.breakout_rooms_methods.breakoutStartPayload
+import com.mediasfu.sdk.methods.breakout_rooms_methods.extendBreakoutTimer
+import com.mediasfu.sdk.methods.breakout_rooms_methods.validateBreakoutRoomPlan
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.min
@@ -82,6 +88,9 @@ fun BreakoutRoomsModalContentBody(
     var newParticipantAction by remember { mutableStateOf(props.parameters.newParticipantAction) }
     var breakoutRooms by remember { mutableStateOf(props.parameters.breakoutRooms) }
     var canStartBreakout by remember { mutableStateOf(false) }
+    // breakout-rooms-v2: timer length for the next start (0 = no timer).
+    var durationSeconds by remember { mutableStateOf(0) }
+    val roomsRunning = props.parameters.breakOutRoomStarted && !props.parameters.breakOutRoomEnded
     
     // Filter out host (islevel == '2') from participants
     val filteredParticipants = remember(props.parameters.participants) {
@@ -95,10 +104,11 @@ fun BreakoutRoomsModalContentBody(
             breakoutRooms = breakoutRooms,
             itemPageLimit = props.parameters.itemPageLimit,
             showAlert = props.parameters.showAlert,
-            onCanStart = { canStart -> 
+            onCanStart = { canStart ->
                 canStartBreakout = canStart
                 props.parameters.updateCanStartBreakout(canStart)
-            }
+            },
+            allowEmptyRooms = roomsRunning
         )
     }
 
@@ -114,6 +124,7 @@ fun BreakoutRoomsModalContentBody(
         numRoomsText = numRoomsText,
         breakoutRooms = breakoutRooms,
         newParticipantAction = newParticipantAction,
+        durationSeconds = durationSeconds,
         onBreakoutRoomsChange = { breakoutRooms = it },
         onNewParticipantActionChange = { newParticipantAction = it },
         onCanStartBreakoutChange = { canStartBreakout = it }
@@ -243,8 +254,79 @@ fun BreakoutRoomsModalContentBody(
             }
         }
         
+        // breakout-rooms-v2: timer choice before the start; time left and +5 min while rooms run.
+        if (!roomsRunning) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Timer",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                var timerExpanded by remember { mutableStateOf(false) }
+                val timerLabel = BREAKOUT_DURATION_CHOICES.firstOrNull { it.second == durationSeconds }?.first ?: "No timer"
+                ExposedDropdownMenuBox(
+                    expanded = timerExpanded,
+                    onExpandedChange = { timerExpanded = it }
+                ) {
+                    OutlinedTextField(
+                        value = timerLabel,
+                        onValueChange = {},
+                        readOnly = true,
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = timerExpanded) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .menuAnchor(),
+                        colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors()
+                    )
+                    ExposedDropdownMenu(
+                        expanded = timerExpanded,
+                        onDismissRequest = { timerExpanded = false }
+                    ) {
+                        BREAKOUT_DURATION_CHOICES.forEach { (label, seconds) ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = {
+                                    durationSeconds = seconds
+                                    timerExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            val timer by BreakoutTimer.state.collectAsState()
+            if (timer.endsAt != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BreakoutCountdown(
+                        prefix = "Time left",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            extendBreakoutTimer(
+                                socket = props.parameters.socket,
+                                roomName = props.parameters.roomName,
+                                showAlert = props.parameters.showAlert
+                            )
+                        },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = BreakoutTeal)
+                    ) {
+                        Text("+5 min")
+                    }
+                }
+            }
+        }
+
         HorizontalDivider()
-        
+
         // Room List
         if (breakoutRooms.isEmpty()) {
             Card(
@@ -358,6 +440,9 @@ fun BreakoutRoomsModalContentBody(
 /**
  * Helper class to hold all breakout room handlers
  */
+/** Teal accent for breakout timer controls (neutral + teal, no purple). */
+private val BreakoutTeal = Color(0xFF0F766E)
+
 private class BreakoutHandlers(
     val handleRandomAssign: () -> Unit,
     val handleManualAssign: () -> Unit,
@@ -379,11 +464,12 @@ private fun rememberBreakoutHandlers(
     numRoomsText: String,
     breakoutRooms: List<List<BreakoutParticipant>>,
     newParticipantAction: String,
+    durationSeconds: Int,
     onBreakoutRoomsChange: (List<List<BreakoutParticipant>>) -> Unit,
     onNewParticipantActionChange: (String) -> Unit,
     onCanStartBreakoutChange: (Boolean) -> Unit
 ): BreakoutHandlers {
-    return remember(props, numRoomsText, breakoutRooms, newParticipantAction) {
+    return remember(props, numRoomsText, breakoutRooms, newParticipantAction, durationSeconds) {
         BreakoutHandlers(
             handleRandomAssign = {
                 val numRooms = numRoomsText.toIntOrNull()
@@ -471,7 +557,8 @@ private fun rememberBreakoutHandlers(
                     breakoutRooms = breakoutRooms,
                     itemPageLimit = props.parameters.itemPageLimit,
                     showAlert = props.parameters.showAlert,
-                    onCanStart = { canStart -> 
+                    allowEmptyRooms = props.parameters.breakOutRoomStarted && !props.parameters.breakOutRoomEnded,
+                    onCanStart = { canStart ->
                         if (canStart) {
                             props.parameters.showAlert?.invoke(
                                 message = "Rooms saved successfully!",
@@ -537,6 +624,21 @@ private fun rememberBreakoutHandlers(
                 } else {
                     "startBreakout"
                 }
+                // The server checks every plan with these rules and sentences; check first. An edit of running rooms
+                // may leave a room empty, a start may not.
+                val check = validateBreakoutRoomPlan(
+                    rooms = breakoutRooms.map { room -> room.map { it.name } },
+                    itemPageLimit = props.parameters.itemPageLimit,
+                    allowEmptyRooms = emitName == "updateBreakout"
+                )
+                if (!check.ok) {
+                    props.parameters.showAlert?.invoke(
+                        message = check.reason ?: "Rooms validation failed",
+                        type = "danger",
+                        duration = 3000
+                    )
+                    return@BreakoutHandlers
+                }
                 
                 val filteredBreakoutRoomsMap: List<List<Map<String, Any?>>> = breakoutRooms.map { room ->
                     room.map { participant ->
@@ -547,7 +649,14 @@ private fun rememberBreakoutHandlers(
                     }
                 }
                 
-                val payload = mapOf(
+                val payload = breakoutStartPayload(
+                    emitName = emitName,
+                    breakoutRooms = filteredBreakoutRoomsMap,
+                    newParticipantAction = newParticipantAction,
+                    roomName = props.parameters.roomName,
+                    durationSeconds = durationSeconds
+                )
+                val localPayload = mapOf(
                     "breakoutRooms" to filteredBreakoutRoomsMap,
                     "newParticipantAction" to newParticipantAction,
                     "roomName" to props.parameters.roomName
@@ -567,6 +676,18 @@ private fun rememberBreakoutHandlers(
                                     type = "success",
                                     duration = 3000
                                 )
+                                if (emitName == "startBreakout") {
+                                    // The broadcast that follows already sees rooms started, so keep the display
+                                    // type here, and take the timer from the ack.
+                                    props.parameters.updatePrevMeetingDisplayType(props.parameters.meetingDisplayType)
+                                    if (response?.get("endsAt") != null) {
+                                        BreakoutTimer.set(
+                                            endsAt = response["endsAt"],
+                                            serverNow = response["serverNow"],
+                                            timerSeconds = durationSeconds.takeIf { it > 0 }
+                                        )
+                                    }
+                                }
                                 props.parameters.updateBreakOutRoomStarted(true)
                                 props.parameters.updateBreakOutRoomEnded(false)
                                 props.parameters.updateMeetingDisplayType("all")
@@ -584,7 +705,7 @@ private fun rememberBreakoutHandlers(
                     
                     props.parameters.localSocket?.let { localSocket ->
                         try {
-                            localSocket.emitWithAck(emitName, payload, callback = { _ -> })
+                            localSocket.emitWithAck(emitName, localPayload, callback = { _ -> })
                         } catch (e: Exception) {
                             Logger.e("BreakoutRoomsModal", "Error starting local breakout rooms: ${e.message}")
                         }
@@ -610,7 +731,10 @@ private fun rememberBreakoutHandlers(
                                 )
                                 props.parameters.updateBreakOutRoomStarted(false)
                                 props.parameters.updateBreakOutRoomEnded(true)
-                                props.parameters.updateMeetingDisplayType(props.parameters.prevMeetingDisplayType)
+                                BreakoutTimer.clear()
+                                if (props.parameters.prevMeetingDisplayType.isNotBlank()) {
+                                    props.parameters.updateMeetingDisplayType(props.parameters.prevMeetingDisplayType)
+                                }
                                 props.onBreakoutRoomsClose()
                             } else {
                                 val reason = response?.get("reason") as? String ?: "Failed to stop breakout rooms"

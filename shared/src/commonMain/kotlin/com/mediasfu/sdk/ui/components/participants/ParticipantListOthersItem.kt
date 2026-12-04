@@ -38,7 +38,7 @@ interface ParticipantListOthersItem : MediaSfuUIComponent {
      * Gets participant display name
      */
     fun getDisplayName(): String {
-        return options.participant.name ?: "Unknown"
+        return options.participant.label.ifBlank { "Unknown" }
     }
     
     /**

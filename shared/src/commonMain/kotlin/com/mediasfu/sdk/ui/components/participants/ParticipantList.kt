@@ -48,7 +48,7 @@ interface ParticipantList : MediaSfuUIComponent {
      * Gets display name for participant
      */
     fun getDisplayName(participant: Participant): String {
-        val name = participant.name ?: "Unknown"
+        val name = participant.label.ifBlank { "Unknown" }
         return if (participant.islevel == "2") {
             "$name (Host)"
         } else if (participant.name == options.parameters.coHost) {

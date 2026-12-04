@@ -38,7 +38,7 @@ interface ParticipantListItem : MediaSfuUIComponent {
      * Gets participant display name with role indicator
      */
     fun getDisplayName(): String {
-        val name = options.participant.name ?: "Unknown"
+        val name = options.participant.label.ifBlank { "Unknown" }
         return when {
             options.participant.islevel == "2" -> "$name (Host)"
             options.participant.name == options.parameters.coHost -> "$name (Co-host)"

@@ -20,6 +20,30 @@ import com.mediasfu.sdk.consumers.socket_receive_methods.producerClosed
 private val connectIpsMutex = Mutex()
 
 /**
+ * How long a consume endpoint that refused this room's credentials (`connection-rejected` with a permanent reason) is
+ * skipped. Domain updates call connectIps again and again; without this each would retry the same refusal. Keyed by
+ * the account name and endpoint, so another room starts clean.
+ */
+const val CONSUME_REJECTION_COOLDOWN_MS: Long = 60_000L
+private val rejectedConsumeEndpoints = mutableMapOf<String, Long>()
+
+private fun consumeRejectionKey(apiUserName: String, ip: String): String =
+    "${apiUserName.trim()}|${ip.trim().lowercase().removeSuffix(".")}"
+
+internal fun consumeEndpointRecentlyRejected(apiUserName: String, ip: String, now: Long = nowMillis()): Boolean {
+    val at = rejectedConsumeEndpoints[consumeRejectionKey(apiUserName, ip)] ?: return false
+    return now - at < CONSUME_REJECTION_COOLDOWN_MS
+}
+
+internal fun rememberConsumeEndpointRejection(apiUserName: String, ip: String, now: Long = nowMillis()) {
+    rejectedConsumeEndpoints[consumeRejectionKey(apiUserName, ip)] = now
+}
+
+internal fun forgetConsumeEndpointRejections() = rejectedConsumeEndpoints.clear()
+
+private fun nowMillis(): Long = kotlinx.datetime.Clock.System.now().toEpochMilliseconds()
+
+/**
  * Connects to multiple remote IPs to manage socket connections for media consumption.
  *
  * This function iterates over a list of remote IPs, attempting to establish socket connections
@@ -109,6 +133,9 @@ suspend fun connectIps(options: ConnectIpsOptions): Result<ConnectIpsResult> {
                 if (existingSocket != null || ip.isBlank() || ip == "none") {
                     continue
                 }
+                if (consumeEndpointRecentlyRejected(options.apiUserName, ip)) {
+                    continue
+                }
                 
                 // Connect to the remote socket
                 val remoteSocket = connectToRemoteSocket(
@@ -129,6 +156,7 @@ suspend fun connectIps(options: ConnectIpsOptions): Result<ConnectIpsResult> {
                     // Register event handlers
                     registerEventHandlers(
                         socket = remoteSocket,
+                        ip = ip,
                         parameters = parameters,
                         newProducerMethod = newProducerMethod,
                         closedProducerMethod = closedProducerMethod
@@ -156,6 +184,16 @@ suspend fun connectIps(options: ConnectIpsOptions): Result<ConnectIpsResult> {
                     }
                     
                     // Note: If join fails, we don't add the socket but continue with other IPs
+                }
+            } catch (error: com.mediasfu.sdk.socket.MediaSocketConnectException) {
+                if (!error.retryable) {
+                    rememberConsumeEndpointRejection(options.apiUserName, ip)
+                    Logger.w(
+                        "ConnectIps",
+                        "connectIps: $ip refused this room (${error.reason}); not retrying for ${CONSUME_REJECTION_COOLDOWN_MS / 1000} s. ${error.message}"
+                    )
+                } else {
+                    Logger.e("ConnectIps", "connectIps error with IP $ip: ${error.message}")
                 }
             } catch (error: Exception) {
                 // Log error but continue with next IP
@@ -213,14 +251,17 @@ private suspend fun connectToRemoteSocket(
         reconnection = true,
         reconnectionAttempts = 3,
         reconnectionDelay = 1000,
-        waitForConnectionSuccess = false
+        transports = listOf("websocket")
     )
-    
-    val connectResult = withTimeout(30000) {
-        socketManager.connect(url, config)
-    }
-    
-    connectResult.getOrThrow()
+
+    // Media admission v2: the node is usable only after connection-success; a refusal throws
+    // MediaSocketConnectException (permanent ones are then skipped for a minute by connectIps).
+    com.mediasfu.sdk.socket.connectMediaSocket(
+        socket = socketManager,
+        url = url,
+        config = config,
+        link = "https://$ip.mediasfu.com"
+    )
     return socketManager
 }
 
@@ -276,6 +317,7 @@ private fun String.urlEncodeQueryValue(): String {
  */
 private fun registerEventHandlers(
     socket: SocketManager,
+    ip: String,
     parameters: ConnectIpsParameters,
     newProducerMethod: suspend (NewPipeProducerOptions) -> Unit,
     closedProducerMethod: suspend (ProducerClosedOptions) -> Unit
@@ -285,10 +327,17 @@ private fun registerEventHandlers(
         // Extract producer information from event data
         val producerId = (data as? Map<*, *>)?.get("producerId") as? String ?: ""
         val islevel = (data as? Map<*, *>)?.get("islevel") as? String ?: "0"
+        // Screen-share audio is tagged by the server; remember it before the consumer resumes.
+        MediasfuScreenAudio.markProducer(producerId, (data as? Map<*, *>)?.get("mediaTag"))
         
         // Call the new producer method in a coroutine scope
         CoroutineScope(Dispatchers.Default).launch {
             try {
+                // A busy node with a connected backup: give the backup's announcement a moment to win.
+                if ((data as? Map<*, *>)?.get("translationMeta") == null) {
+                    val wait = MediasfuConsumerBackups.delayFor(ip, parameters.getUpdatedAllParams().consumeSockets)
+                    if (wait > 0) kotlinx.coroutines.delay(wait)
+                }
                 newProducerMethod(
                     NewPipeProducerOptions(
                         producerId = producerId,

@@ -68,6 +68,9 @@ class SocketManagerImpl : SocketManager {
                 
                 socket = IO.socket(URI.create(url), options).apply {
                     setupInternalHandlers()
+                    // Handlers registered before connect (e.g. connection-success / connection-rejected) must be on
+                    // the new socket before it opens, or a fast admission verdict is missed.
+                    eventHandlers.toList().forEach { (event, handler) -> attachHandler(this, event, handler) }
                     
                     if (config.autoConnect) {
                         connect()
@@ -208,7 +211,11 @@ class SocketManagerImpl : SocketManager {
     
     override fun on(event: String, handler: suspend (Map<String, Any?>) -> Unit) {
         eventHandlers[event] = handler
-        socket?.on(event) { args ->
+        socket?.let { attachHandler(it, event, handler) }
+    }
+
+    private fun attachHandler(target: Socket, event: String, handler: suspend (Map<String, Any?>) -> Unit) {
+        target.on(event) { args ->
             scope.launch {
                 try {
                     val data = if (args.isNotEmpty()) {

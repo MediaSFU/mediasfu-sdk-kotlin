@@ -12,6 +12,9 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.decodeFromString
 
 /**
@@ -29,7 +32,15 @@ data class JoinMediaSFURoomOptions(
     val meetingID: String,
     val userName: String,
     val adminPasscode: String? = null,
-    val islevel: String = "0"
+    val islevel: String = "0",
+    /**
+     * participant-rejoin-v1: the credential last received for this room and name, proving this is the same
+     * participant. Filled from the stored credential when left null.
+     */
+    val rejoinSecret: String? = null,
+    /** Fields to send beside the typed ones (see [CreateMediaSFURoomOptions.extra]). */
+    @Transient
+    val extra: JsonObject? = null
 )
 
 /**
@@ -132,15 +143,23 @@ suspend fun joinRoomOnMediaSfu(options: JoinMediaSFUOptions): CreateJoinRoomResu
 
     val endpoint = resolveJoinEndpoint(localLink, options.cloudRoomsEndpoint)
 
+    // participant-rejoin-v1: prove this app is the same participant with the credential it last received for this
+    // room and name.
+    val stored = readRejoinCredential(payload.meetingID, payload.userName)
+    val body = if (stored != null && payload.rejoinSecret == null) payload.copy(rejoinSecret = stored.secret) else payload
+
     return runCatching {
         httpClient.post(endpoint) {
             header(HttpHeaders.Authorization, "Bearer ${apiUserName}:${apiKey}")
             contentType(ContentType.Application.Json)
-            setBody(payload)
+            // Typed fields as given, plus `extra` fields the typed ones do not send.
+            setBody(body.requestBody())
         }
     }.fold(
         onSuccess = { response ->
             val bodyText = response.bodyAsText()
+            // The server's whole reply, as received (mediasfu-request-extra-v1).
+            val raw = parseMediaSfuReply(bodyText)
             if (response.status.isSuccess()) {
                 val data = runCatching {
                     mediaSfuJson.decodeFromString<CreateJoinRoomResponse>(bodyText)
@@ -148,25 +167,43 @@ suspend fun joinRoomOnMediaSfu(options: JoinMediaSFUOptions): CreateJoinRoomResu
 
                 if (data != null) {
                     val normalizedData = data.normalizedForEndpoint(endpoint)
-                    CreateJoinRoomResult(success = true, data = normalizedData)
+                    rememberRejoinCredential(
+                        roomName = normalizedData.roomName,
+                        userName = payload.userName,
+                        secret = normalizedData.secret,
+                        link = normalizedData.link,
+                        publicURL = normalizedData.publicURL
+                    )
+                    CreateJoinRoomResult(success = true, data = normalizedData, raw = raw)
                 } else {
                     CreateJoinRoomResult(
                         success = false,
                         data = CreateJoinRoomError(
                             error = "Unable to parse join room response",
                             success = false
-                        )
+                        ),
+                        raw = raw
                     )
                 }
             } else {
-                CreateJoinRoomResult(success = false, data = extractJoinError(bodyText))
+                val error = extractJoinError(bodyText, response.status.value)
+                // participant-rejoin-v1: the server still refuses the name (an older server, or the proof was not
+                // accepted). The stored credential stays valid for the same participant, so reuse it; a revoked one is
+                // refused when the media socket connects.
+                if (stored != null && error.error.contains("already taken", ignoreCase = true)) {
+                    CreateJoinRoomResult(success = true, data = stored.asJoinResponse(), raw = raw)
+                } else {
+                    CreateJoinRoomResult(success = false, data = error, raw = raw)
+                }
             }
         },
         onFailure = { throwable ->
+            var raw: JsonObject? = null
             val error = when (throwable) {
                 is ResponseException -> {
                     val errorBody = runCatching { throwable.response.bodyAsText() }.getOrNull()
-                    extractJoinError(errorBody)
+                    raw = parseMediaSfuReply(errorBody)
+                    extractJoinError(errorBody, throwable.response.status.value)
                 }
 
                 else -> CreateJoinRoomError(
@@ -175,10 +212,23 @@ suspend fun joinRoomOnMediaSfu(options: JoinMediaSFUOptions): CreateJoinRoomResu
                 )
             }
 
-            CreateJoinRoomResult(success = false, data = error)
+            if (stored != null && error.error.contains("already taken", ignoreCase = true)) {
+                CreateJoinRoomResult(success = true, data = stored.asJoinResponse())
+            } else {
+                CreateJoinRoomResult(success = false, data = error)
+            }
         }
     )
 }
+
+private fun StoredRejoinCredential.asJoinResponse(): CreateJoinRoomResponse = CreateJoinRoomResponse(
+    message = "Room joined successfully",
+    roomName = roomName,
+    publicURL = publicURL.ifEmpty { link },
+    link = link,
+    secret = secret,
+    success = true
+)
 
 internal fun resolveJoinEndpoint(
     localLink: String,
@@ -192,15 +242,20 @@ internal fun resolveJoinEndpoint(
     }
 }
 
-private fun extractJoinError(bodyText: String?): CreateJoinRoomError {
+/** The JSON body a join sends: the typed fields, plus `extra` fields they do not send. */
+internal fun JoinMediaSFURoomOptions.requestBody(): JsonObject =
+    withMediaSfuExtra(mediaSfuJson.encodeToJsonElement(JoinMediaSFURoomOptions.serializer(), this).jsonObject, extra)
+
+/** A refused join: the server's message and, when it sent them, its code; plus the HTTP status. */
+internal fun extractJoinError(bodyText: String?, status: Int? = null): CreateJoinRoomError {
     if (bodyText.isNullOrBlank()) {
-        return CreateJoinRoomError(error = "Unknown error", success = false)
+        return CreateJoinRoomError(error = "Unknown error", success = false, status = status)
     }
 
     val parsed = runCatching {
         mediaSfuJson.decodeFromString<CreateJoinRoomError>(bodyText)
     }.getOrNull()
 
-    return parsed?.copy(success = parsed.success ?: false)
-        ?: CreateJoinRoomError(error = bodyText, success = false)
+    return parsed?.copy(success = parsed.success ?: false, status = status)
+        ?: CreateJoinRoomError(error = bodyText, success = false, status = status)
 }

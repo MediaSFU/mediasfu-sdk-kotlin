@@ -175,7 +175,7 @@ fun CoHostModalContentBody(
 
                         props.participants.filter { it.islevel != "2" }.forEach { participant ->
                             DropdownMenuItem(
-                                text = { Text(participant.name) },
+                                text = { Text(participant.label) },
                                 onClick = {
                                     selectedCohost = participant.name
                                     expandedCoHost = false

@@ -275,11 +275,13 @@ fun updateRoomParametersClient(options: UpdateRoomParametersClientOptions) {
         } else {
             meetingParams?.targetOrientation ?: "neutral"
         }
-        val targetResolution = if (params.islevel == "2") {
+        val rawTargetResolution = if (params.islevel == "2") {
             meetingParams?.targetResolutionHost ?: "sd"
         } else {
             meetingParams?.targetResolution ?: "sd"
         }
+        // Tiers match in any case ("qnhd", "HD"); the tables below use the server spelling.
+        val targetResolution = normalizeVideoQuality(rawTargetResolution) ?: rawTargetResolution
         
         val (frameRate, vdCons) = getVideoConstraints(targetOrientation, targetResolution)
         

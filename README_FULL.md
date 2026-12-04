@@ -143,7 +143,7 @@ dependencyResolutionManagement {
 // build.gradle.kts (app level)
 dependencies {
     // For Android-only projects (recommended):
-    implementation("com.mediasfu:mediasfu-sdk-android:1.0.11")
+    implementation("com.mediasfu:mediasfu-sdk-android:1.0.12")
     
     // For Kotlin Multiplatform projects, add this dependency to androidMain.
 }
@@ -158,7 +158,7 @@ The Android SDK supplies `com.mediasfu:mediasoup-client:1.0.9` transitively. Do 
 ```groovy
 // build.gradle (app level)
 dependencies {
-    implementation 'com.mediasfu:mediasfu-sdk-android:1.0.11'
+    implementation 'com.mediasfu:mediasfu-sdk-android:1.0.12'
 }
 ```
 
@@ -242,7 +242,7 @@ Get your first MediaSFU app running in just a few minutes.
 // build.gradle.kts
 dependencies {
     // For Android-only projects (recommended):
-    implementation("com.mediasfu:mediasfu-sdk-android:1.0.11")
+    implementation("com.mediasfu:mediasfu-sdk-android:1.0.12")
     
     // For Kotlin Multiplatform projects, add this dependency to androidMain.
 }

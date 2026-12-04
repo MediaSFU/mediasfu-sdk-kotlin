@@ -540,6 +540,8 @@ fun PreJoinPage(state: MediasfuGenericState) {
                     error = "Unexpected error occurred."
                 }
             }
+        } catch (e: com.mediasfu.sdk.socket.MediaSocketConnectException) {
+            error = e.userMessage
         } catch (e: SocketEmitException) {
             error = "Unable to create room. ${e.message ?: "Unknown error"}"
         } catch (e: Exception) {
@@ -720,6 +722,9 @@ fun PreJoinPage(state: MediasfuGenericState) {
                     error = "Unexpected error occurred."
                 }
             }
+        } catch (e: com.mediasfu.sdk.socket.MediaSocketConnectException) {
+            // A media-admission refusal or network failure: say which, in words for the person joining.
+            error = e.userMessage
         } catch (e: SocketEmitException) {
             MediaSFURuntimeProbe.recordDeviceLoadError("socket-exc:${e.message.orEmpty().take(50)}")
             error = "Unable to join room. ${e.message ?: "Unknown error"}"

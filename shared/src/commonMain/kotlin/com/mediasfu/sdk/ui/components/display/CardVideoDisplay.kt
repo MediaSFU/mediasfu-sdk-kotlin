@@ -304,7 +304,7 @@ fun CardVideoDisplay.renderCompose() {
                 }
                 if (label.isNotBlank()) {
                     Text(
-                        text = label,
+                        text = options.participant?.label?.takeIf { it.isNotBlank() } ?: label,
                         maxLines = 1,
                         style = TextStyle(
                             color = Color.White,

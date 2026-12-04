@@ -336,7 +336,8 @@ private fun AddVideosGridParameters.buildComponentForStream(
                 MiniCardRenderInput(
                     stream = stream,
                     participant = participant,
-                    displayName = participant.name.ifBlank { displayName },
+                    // MiniCard draws options.name, so pass the readable label (displayName, else name).
+                    displayName = participant.label.ifBlank { displayName },
                     showVideo = false,
                     eventType = eventType,
                     parameters = this

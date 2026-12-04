@@ -8,7 +8,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -155,7 +155,8 @@ class IosMediasoupTransportTest {
         assertEquals(MediaKind.AUDIO, consumer.kind)
         assertEquals(false, consumer.paused)
         assertEquals(null, consumer.track)
-        assertNotNull(consumer.stream)
+        // Without a native track there is nothing to wrap, so the consumer has no stream yet.
+        assertNull(consumer.stream)
     }
 
     @Test

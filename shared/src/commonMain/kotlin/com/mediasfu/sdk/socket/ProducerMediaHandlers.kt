@@ -592,6 +592,8 @@ suspend fun disconnectUserSelf(options: DisconnectUserSelfOptions) {
 suspend fun getDomains(options: GetDomainsOptions) {
     val updatedParams = options.parameters.getUpdatedAllParams()
     val ipsToConnect = mutableListOf<String>()
+    // Busy node -> backup map: new streams are preferred from the backup (consumer-backup-v1).
+    com.mediasfu.sdk.consumers.MediasfuConsumerBackups.remember(options.altDomains.data)
 
     try {
         // Process each domain and check if IP is already connected
@@ -728,7 +730,7 @@ fun userWaiting(options: UserWaitingOptions) {
 /** Kotlin replica of mediasfu_sdk/lib/producers/socket_receive_methods/person_joined.dart. */
 fun personJoined(options: PersonJoinedOptions) {
     options.showAlert?.invoke(
-        "${options.name} has joined the event.",
+        "${options.displayName?.trim()?.takeIf { it.isNotEmpty() } ?: options.name} has joined the event.",
         "success",
         3000
     )

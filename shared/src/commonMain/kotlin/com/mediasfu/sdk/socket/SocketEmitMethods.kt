@@ -68,6 +68,8 @@ private fun parseResponseJoinRoom(data: Map<String, Any?>): ResponseJoinRoom {
         suspended = data["suspended"].asBoolean(),
         noAdmin = data["noAdmin"].asBoolean(),
         capacity = data["capacity"].asInt(),
+        supportsScreenAudio = data["supportsScreenAudio"].asBoolean(),
+        sessionReplaced = data["sessionReplaced"].asBoolean(),
 
     )
 }
@@ -658,21 +660,36 @@ suspend fun connectLocalSocket(options: ConnectLocalSocketOptions): Result<Respo
         )
     }
 
-    val connectResult = options.socket.connect(targetUrl, options.config)
-    if (connectResult.isFailure) {
-        val cause = connectResult.exceptionOrNull()
-        val message = cause?.message ?: "Failed to connect to $targetUrl"
-        return Result.failure(SocketEmitException(message, cause))
-    }
-
+    // Listen before connecting: the server answers with connection-success, or connection-rejected
+    // { reason, stage } and a close, as soon as the handshake is checked.
     val deferred = CompletableDeferred<Map<String, Any?>>()
     val handler: suspend (Map<String, Any?>) -> Unit = { data ->
         if (!deferred.isCompleted) {
             deferred.complete(data)
         }
     }
-
     options.socket.on("connection-success", handler)
+    options.socket.on("connection-rejected") { data ->
+        if (!deferred.isCompleted) {
+            deferred.completeExceptionally(
+                MediaSocketConnectException(
+                    phase = MediaSocketConnectPhase.REJECTED,
+                    reason = normalizeRejectionReason(data["reason"]),
+                    stage = data["stage"]?.toString(),
+                    link = targetUrl
+                )
+            )
+        }
+    }
+
+    val connectResult = options.socket.connect(targetUrl, options.config.copy(waitForConnectionSuccess = false))
+    if (connectResult.isFailure) {
+        options.socket.off("connection-success")
+        options.socket.off("connection-rejected")
+        val cause = connectResult.exceptionOrNull()
+        val message = cause?.message ?: "Failed to connect to $targetUrl"
+        return Result.failure(SocketEmitException(message, cause))
+    }
 
     return try {
         val payload = withTimeout(options.timeoutMillis) { deferred.await() }
@@ -680,12 +697,16 @@ suspend fun connectLocalSocket(options: ConnectLocalSocketOptions): Result<Respo
         Result.success(ResponseLocalConnection(options.socket, data))
     } catch (e: TimeoutCancellationException) {
         Result.failure(SocketEmitException("Timed out waiting for connection-success", e))
+    } catch (e: MediaSocketConnectException) {
+        runCatching { options.socket.disconnect() }
+        Result.failure(e)
     } catch (e: Exception) {
         val message = e.message ?: "Unknown error"
         val exception = if (e is SocketEmitException) e else SocketEmitException("Error connecting to local socket: $message", e)
         Result.failure(exception)
     } finally {
         options.socket.off("connection-success")
+        options.socket.off("connection-rejected")
     }
 }
 
@@ -918,6 +939,9 @@ suspend fun joinRoom(options: JoinRoomOptions): Result<ResponseJoinRoom> {
                 // Check for error conditions
                 if (responseData["rtpCapabilities"] == null) {
                     when {
+                        // participant-rejoin-v1: a newer connection of this participant holds the room.
+                        responseData["sessionReplaced"] == true ->
+                            throw SocketEmitException(SESSION_REPLACED_MESSAGE)
                         responseData["banned"] == true ->
                             throw SocketEmitException("User is banned.")
                         responseData["suspended"] == true ->
@@ -930,7 +954,10 @@ suspend fun joinRoom(options: JoinRoomOptions): Result<ResponseJoinRoom> {
                 }
 
                 // Parse response
-                Result.success(parseResponseJoinRoom(responseData))
+                val parsed = parseResponseJoinRoom(responseData)
+                // screen-audio-v1: remember per socket whether the room takes screen-share sound.
+                com.mediasfu.sdk.consumers.MediasfuScreenAudio.rememberSupport(options.socket, parsed.supportsScreenAudio == true)
+                Result.success(parsed)
             },
             onFailure = { error ->
                 throw SocketEmitException("Failed to join room: ${error.message}", error)
@@ -1025,6 +1052,9 @@ suspend fun joinConRoom(options: JoinConRoomOptions): Result<ResponseJoinRoom> {
                 // Check for error conditions
                 if (responseData["rtpCapabilities"] == null) {
                     when {
+                        // participant-rejoin-v1: a newer connection of this participant holds the room.
+                        responseData["sessionReplaced"] == true ->
+                            throw SocketEmitException(SESSION_REPLACED_MESSAGE)
                         responseData["banned"] == true ->
                             throw SocketEmitException("User is banned.")
                         responseData["suspended"] == true ->

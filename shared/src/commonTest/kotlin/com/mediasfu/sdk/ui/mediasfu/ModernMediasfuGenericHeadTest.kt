@@ -8,8 +8,9 @@ import kotlin.test.assertNotNull
 class ModernMediasfuGenericHeadTest {
     @Test
     fun headRendererIsAStateDrivenComposable() {
+        // A lambda, not a function reference: references to @Composable functions do not link on Kotlin/Native.
         val renderer: @Composable (MediasfuGenericState, Modifier, Boolean?) -> Unit =
-            ::ModernMediasfuGenericHead
+            { state, modifier, useModernTheme -> ModernMediasfuGenericHead(state, modifier, useModernTheme) }
 
         assertNotNull(renderer)
     }

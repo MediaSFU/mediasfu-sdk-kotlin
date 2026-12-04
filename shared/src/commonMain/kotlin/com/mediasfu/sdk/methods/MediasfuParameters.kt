@@ -202,6 +202,9 @@ class MediasfuParameters :
     
     // Recording state change callback - wired up by MediasfuGenericState for Compose reactivity
     var onRecordingStateChanged: (() -> Unit)? = null
+
+    /** Opens a page for breakout v2 (the member's own room page); set by the room UI. */
+    var breakoutPageOpener: (suspend (page: Int, breakRoom: Int) -> Unit)? = null
     
     // Alert state change callback - wired up by MediasfuGenericState for Compose reactivity
     var onAlertStateChanged: ((String, String, Int) -> Unit)? = null
@@ -912,6 +915,21 @@ class MediasfuParameters :
     override val updateHostNewRoom: (Int) -> Unit = { room ->
         this.hostNewRoom = room
     }
+    override val updatePrevMeetingDisplayType: (String) -> Unit = { type ->
+        this.prevMeetingDisplayType = type
+    }
+    override val breakoutAlert: ShowAlert?
+        get() = showAlert
+    override val breakoutPages: com.mediasfu.sdk.methods.breakout_rooms_methods.BreakoutPageHooks?
+        get() = breakoutPageOpener?.let { opener ->
+            com.mediasfu.sdk.methods.breakout_rooms_methods.BreakoutPageHooks(
+                member = member,
+                currentUserPage = currentUserPage,
+                mainRoomsLength = mainRoomsLength,
+                pageCount = paginatedStreams.size,
+                openPage = opener,
+            )
+        }
     override val updateMeetingDisplayType: (String) -> Unit = { type ->
         this.meetingDisplayType = type
     }

@@ -617,7 +617,9 @@ interface ControlMediaHostParameters :
 /** Kotlin replica of PersonJoinedOptions from mediasfu_sdk/lib/producers/socket_receive_methods/person_joined.dart. */
 data class PersonJoinedOptions(
     val name: String,
-    val showAlert: ShowAlert? = null
+    val showAlert: ShowAlert? = null,
+    /** Readable name to show instead of [name], when known. */
+    val displayName: String? = null
 )
 
 /** Kotlin replica of UpdatedCoHostOptions from mediasfu_sdk/lib/producers/socket_receive_methods/updated_co_host.dart. */

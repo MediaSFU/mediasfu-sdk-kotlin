@@ -35,11 +35,30 @@ typedef char* (*MediaSfuUnityOperationBackendJsonOperationFn)(
 typedef const char* (*MediaSfuUnityOperationBackendDescribeFn)(
     void* installContext);
 
+typedef int (*MediaSfuUnityOperationBackendCopyRemoteVideoFrameFn)(
+    void* installContext,
+    void* backendEngine,
+    const char* remoteProducerId,
+    void* destinationBuffer,
+    int destinationCapacity);
+
+typedef int (*MediaSfuUnityOperationBackendCopyLocalVideoFrameFn)(
+    void* installContext,
+    void* backendEngine,
+    const char* trackKind,
+    void* destinationBuffer,
+    int destinationCapacity);
+
+/*
+ * New fields go at the end. A backend that leaves an operation NULL answers it with
+ * native_bridge_unimplemented_operation (a copy callback left NULL returns 0).
+ */
 typedef struct MediaSfuUnityOperationBackend
 {
     MediaSfuUnityOperationBackendCreateEngineFn create_engine;
     MediaSfuUnityOperationBackendDestroyEngineFn destroy_engine;
     MediaSfuUnityOperationBackendVoidOperationFn load_device_rtp_capabilities;
+    MediaSfuUnityOperationBackendJsonOperationFn get_loaded_device_rtp_capabilities;
     MediaSfuUnityOperationBackendVoidOperationFn initialize_send_transport;
     MediaSfuUnityOperationBackendJsonOperationFn create_send_transport_connect_parameters;
     MediaSfuUnityOperationBackendVoidOperationFn complete_send_transport_connect;
@@ -54,6 +73,16 @@ typedef struct MediaSfuUnityOperationBackend
     MediaSfuUnityOperationBackendVoidOperationFn bind_consumer;
     MediaSfuUnityOperationBackendVoidOperationFn close_consumer;
     MediaSfuUnityOperationBackendDescribeFn describe;
+    MediaSfuUnityOperationBackendJsonOperationFn describe_backend;
+    MediaSfuUnityOperationBackendJsonOperationFn get_remote_video_frame_metadata;
+    MediaSfuUnityOperationBackendCopyRemoteVideoFrameFn copy_remote_video_frame;
+    /* Device selection and the local camera picture. */
+    MediaSfuUnityOperationBackendJsonOperationFn list_devices;
+    MediaSfuUnityOperationBackendJsonOperationFn set_video_device;
+    MediaSfuUnityOperationBackendJsonOperationFn set_audio_input_device;
+    MediaSfuUnityOperationBackendJsonOperationFn set_audio_output_device;
+    MediaSfuUnityOperationBackendJsonOperationFn get_local_video_frame_metadata;
+    MediaSfuUnityOperationBackendCopyLocalVideoFrameFn copy_local_video_frame;
 } MediaSfuUnityOperationBackend;
 
 MEDIASFU_UNITY_BRIDGE_API void MediaSfuUnityInstallOperationBackend(

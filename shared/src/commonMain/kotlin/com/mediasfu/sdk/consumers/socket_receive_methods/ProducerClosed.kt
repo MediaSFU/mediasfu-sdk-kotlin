@@ -1,6 +1,8 @@
 package com.mediasfu.sdk.consumers.socket_receive_methods
 
 import com.mediasfu.sdk.consumers.ConsumerTransportInfo
+import com.mediasfu.sdk.consumers.MediasfuScreenAudio
+import com.mediasfu.sdk.model.Participant
 
 /**
  * Parameters for the producerClosed function.
@@ -10,6 +12,10 @@ interface ProducerClosedParameters {
     val screenId: String
     val updateConsumerTransports: (List<ConsumerTransportInfo>) -> Unit
     val closeAndResize: suspend (producerId: String, kind: String) -> Unit
+    /** Participants, to recognise screen-share audio by `ScreenAudioID` (screen-audio-v1). */
+    val participants: List<Participant> get() = emptyList()
+    /** Drops the screen-audio card and stream of a closed producer. */
+    val removeScreenAudio: (producerId: String) -> Unit get() = {}
     fun getUpdatedAllParams(): ProducerClosedParameters
 }
 
@@ -86,6 +92,13 @@ suspend fun producerClosed(options: ProducerClosedOptions) {
         transport.producerId != remoteProducerId
     }
     updateConsumerTransports(remainingTransports)
+
+    // Screen-share audio: drop its card and stream; it never took part in the grid or speaker state.
+    if (MediasfuScreenAudio.isScreenAudioProducer(remoteProducerId, parameters.participants)) {
+        MediasfuScreenAudio.forgetProducer(remoteProducerId)
+        parameters.removeScreenAudio(remoteProducerId)
+        return
+    }
 
     closeAndResize(remoteProducerId, kind)
 }

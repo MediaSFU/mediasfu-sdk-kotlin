@@ -53,13 +53,13 @@
 // build.gradle.kts (app level)
 dependencies {
     // For Android-only projects (recommended):
-    implementation("com.mediasfu:mediasfu-sdk-android:1.0.11")
+    implementation("com.mediasfu:mediasfu-sdk-android:1.0.12")
     
     // For Kotlin Multiplatform projects, add this dependency to androidMain.
 }
 ```
 
-Version 1.0.11 is published as the Android artifact. Apple framework distribution remains separate; this Maven release does not include Apple binaries.
+Version 1.0.12 is published as the Android artifact. Apple framework distribution remains separate; this Maven release does not include Apple binaries.
 
 The Android SDK supplies `com.mediasfu:mediasoup-client:1.0.9` transitively. Do not add or pin an older client version.
 
@@ -111,7 +111,7 @@ fun App() {
 ```kotlin
 dependencies {
     // For Android-only projects (recommended):
-    implementation("com.mediasfu:mediasfu-sdk-android:1.0.11")
+    implementation("com.mediasfu:mediasfu-sdk-android:1.0.12")
     
     // For Kotlin Multiplatform projects, add this dependency to androidMain.
 }
@@ -357,7 +357,122 @@ transition; filtering Compose tiles is presentation only and cannot update
 media consumers. Render validation failures in your own surface when running
 headless.
 
+### Breakout timers
+
+Before starting rooms, the host can choose a timer: no timer, or 5 to 60 minutes. While rooms run, the host sees the
+time left and can add five minutes. Each participant sees a countdown next to their own room, which turns red in the
+last minute. When the time is up, the server ends the rooms. In a custom UI, use `BreakoutTimer.state`,
+`extendBreakoutTimer` and `validateBreakoutRoomPlan`.
+
+### Connection errors
+
+A media server answers each connection with `connection-success`, or `connection-rejected` with a reason. Joining then
+fails with a `MediaSocketConnectException`:
+- `userMessage` is a sentence for the person joining;
+- `phase` says where the attempt stopped (`BEFORE_OPEN`, `AFTER_OPEN`, `REJECTED` or `TIMEOUT`);
+- `retryable` is false when the same credentials cannot succeed.
+
+The built-in pre-join page shows `userMessage`. A custom UI can use `describeMediaSocketError(error)`.
+
+### Screen-share audio and joining twice
+
+When a browser shares a tab or screen with its sound, listeners hear it with its own card (`<name> · Screen audio`).
+Tapping the card mutes it on that device only.
+
+If you join the same room under the same name from another tab or device, the older one shows
+`You joined from another tab or device.` and offers **Use this one**. It never rejoins by itself.
+
+REST joins send the room credential you last received, so a restarted app rejoins under the same name. The credential
+is kept for 24 hours; on Android it is stored in the app's private preferences. To use your own store, set
+`MediasfuRejoinCredentials.storage`.
+
 ---
+
+### Sign-language assistant (MediaSFU Cloud)
+
+Ask for MediaSFU's sign-language assistant when you create a room. It turns the listed signers' signing into captions
+(and into speech with `voice = true`), and its avatar can sign what is spoken. It is paid per started minute from the
+account's sign credit, so create these rooms from a trusted backend with the account API key.
+
+```kotlin
+val created = createRoomOnMediaSfu(
+    CreateMediaSFUOptions(
+        payload = CreateMediaSFURoomOptions(
+            action = "create", duration = 60, capacity = 10, userName = "host01",
+            signAssist = SignAssistOptions(signers = listOf("host01"), avatar = true, required = false)
+        ),
+        apiUserName = apiUserName,
+        apiKey = apiKey
+    )
+)
+when (val data = created.data) {
+    is CreateJoinRoomError -> println("${data.code}: ${data.error}") // e.g. SIGN_CREDITS_REQUIRED (HTTP 402)
+    is CreateJoinRoomResponse -> println(data.signAssist?.state)     // joining, joined; refused when required = false
+}
+
+val options = SignAssistOnMediaSfuOptions(roomName = "your-room-name", apiUserName = apiUserName, apiKey = apiKey)
+val status = getSignAssistOnMediaSfu(options) // state, minutes, charge so far, caption stream
+stopSignAssistOnMediaSfu(options)             // billing stops with it
+```
+
+`required` (default true) refuses the whole create when the assistant cannot come (`SIGN_CREDITS_REQUIRED`,
+`SIGN_ASSIST_NOT_ENABLED`, `SIGN_ASSIST_UNAVAILABLE`, ...); with `false` the room opens without it.
+
+#### Send fields this SDK does not type yet, and read the whole reply
+
+When MediaSFU adds a room field, you can use it the day it ships, with no SDK update: put it in `extra`, and read new
+reply fields from `raw`. The server still checks every field, so `extra` is no way around a rule.
+
+```kotlin
+val created = createRoomOnMediaSfu(
+    CreateMediaSFUOptions(
+        payload = CreateMediaSFURoomOptions(
+            action = "create",
+            duration = 60,
+            capacity = 10,
+            userName = "host01",
+            signAssist = SignAssistOptions(signers = listOf("host01"), avatar = true),
+            extra = mediaSfuJsonObjectOf(mapOf("someNewField" to true)), // sent as is beside the typed fields
+        ),
+        apiUserName = apiUserName,
+        apiKey = apiKey,
+    )
+)
+
+if (!created.success) {
+    val error = created.data as CreateJoinRoomError
+    println("${error.code} ${error.status} ${created.raw}") // code, HTTP status, the whole reply
+} else {
+    println(created.raw?.get("someNewReplyField"))             // any reply field, typed or not
+}
+
+val reply: Map<String, Any?>? = created.raw?.let { mediaSfuPlainMapOf(it) } // plain maps and lists, easy from Swift
+```
+
+From Swift (Apple), the map-based helper is the shortest path: fields it does not read go out as `extra`.
+
+```swift
+let result = try await CreateJoinRoomKt.createJoinRoom(
+    payload: [
+        "action": "create", "userName": "host01", "duration": 60, "capacity": 10,
+        "signAssist": ["signers": ["host01"], "avatar": true],
+        "someNewField": true,
+    ],
+    apiUserName: apiUserName,
+    apiKey: apiKey
+)
+if let raw = result.raw {
+    print(MediaSfuRequestKt.mediaSfuPlainMapOf(json: raw)) // the server's whole reply
+}
+```
+
+- `extra` on `CreateMediaSFURoomOptions`, `JoinMediaSFURoomOptions` and `SignAssistOnMediaSfuOptions` (sent as the
+  body of a stop): each field is sent unless a typed field already sends it. `action`, `userName`, `meetingID` and the
+  credentials can never be set from `extra`.
+- `raw` on `CreateJoinRoomResult` and `SignAssistOnMediaSfuResult`: the server's JSON reply as received, on success and
+  on refusal. Null when the request never reached MediaSFU or the reply was not JSON.
+- Keep the account API key on your server: in a shipped app, let your backend create the room and hand the app the room.
+- Prices and quality are not SDK options, in `extra` or anywhere else: MediaSFU sets them on the server.
 
 ## 🔧 Key Methods
 

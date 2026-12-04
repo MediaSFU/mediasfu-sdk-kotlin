@@ -112,7 +112,7 @@ interface AudioCard : MediaSfuUIComponent {
      * Gets initials from participant name for avatar
      */
     fun getInitials(): String {
-        val parts = options.name.split(" ")
+        val parts = options.participant.label.ifBlank { options.name }.split(" ")
         return when {
             parts.size >= 2 -> "${parts[0].firstOrNull()?.uppercase() ?: ""}${parts[1].firstOrNull()?.uppercase() ?: ""}"
             parts.isNotEmpty() -> parts[0].take(2).uppercase()
@@ -288,7 +288,7 @@ fun AudioCard.renderCompose(modifier: Modifier = Modifier) {
                     ) {
                         DefaultMiniCard(
                             MiniCardOptions(
-                                name = options.name,
+                                name = options.participant.label.ifBlank { options.name },
                                 participant = options.participant,
                                 imageSource = options.imageSource,
                                 roundedImage = true,
@@ -333,7 +333,7 @@ fun AudioCard.renderCompose(modifier: Modifier = Modifier) {
                     )
                 }
                 Text(
-                    text = options.name,
+                    text = options.participant.label.ifBlank { options.name },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = TextStyle(
@@ -377,7 +377,7 @@ fun AudioCard.renderCompose(modifier: Modifier = Modifier) {
             ) {
                 ModernAudioControlButton(
                     icon = if (isMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
-                    contentDescription = if (isMuted) "Unmute ${options.name}" else "Mute ${options.name}",
+                    contentDescription = if (isMuted) "Unmute ${options.participant.label}" else "Mute ${options.participant.label}",
                     tint = if (isMuted) Color(0xFFEF4444) else Color(0xFF34D399),
                     enabled = options.onToggleAudio != null,
                 ) {

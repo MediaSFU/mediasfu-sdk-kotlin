@@ -12,6 +12,9 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.decodeFromString
 
 /**
@@ -30,6 +33,10 @@ import kotlinx.serialization.decodeFromString
  * @property safeRoomAction Action for the safe room (optional)
  * @property dataBuffer Whether to return data buffer (optional)
  * @property bufferType Type of buffer data (optional)
+ * @property signAssist Ask for the sign-language assistant (MediaSFU Cloud, production API key). `SignAssistOptions()`
+ *   reads the creating user's signing. Billed per started minute from the account's sign credit only. Without enough
+ *   credit the create is refused (`CreateJoinRoomError.code` "SIGN_CREDITS_REQUIRED") unless `required = false`, in
+ *   which case the room opens and `CreateJoinRoomResponse.signAssist.state` is "refused" with the reason.
  */
 @Serializable
 data class CreateMediaSFURoomOptions(
@@ -48,7 +55,25 @@ data class CreateMediaSFURoomOptions(
     val autoStartSafeRoom: Boolean? = false,
     val safeRoomAction: String? = "kick",
     val dataBuffer: Boolean? = false,
-    val bufferType: String? = "all"
+    val bufferType: String? = "all",
+    /** Preferred media continent: "asia", "europe", "us" or "general". Best-effort unless [regionStrict] is true. */
+    val region: String? = null,
+    /**
+     * With a continent [region], place media only there; the create fails (HTTP 503, code "region-unavailable") instead
+     * of falling back. Older servers refuse it with "region-strict-unsupported".
+     */
+    val regionStrict: Boolean? = null,
+    /** Turn the room's waiting room on: participants wait until the host admits them. */
+    val waitRoom: Boolean? = null,
+    /** The sign-language assistant for this room; see [SignAssistOptions]. */
+    val signAssist: SignAssistOptions? = null,
+    /**
+     * Fields to send beside the typed ones, for server fields this SDK does not type yet (build one with
+     * [mediaSfuJsonObjectOf]). A typed field that is sent wins; `action`, `userName`, `meetingID` and the credentials
+     * can never be set here. The server validates them.
+     */
+    @Transient
+    val extra: JsonObject? = null
 )
 
 /**
@@ -106,6 +131,13 @@ data class CreateMediaSFUOptions(
  * )
  *
  * val result = createRoomOnMediaSfu(options)
+ *
+ * // With the sign-language assistant (MediaSFU Cloud, paid from sign credit):
+ * val signed = createRoomOnMediaSfu(options.copy(payload = payload.copy(signAssist = SignAssistOptions(required = false))))
+ * when (val data = signed.data) {
+ *     is CreateJoinRoomError -> println(data.code) // e.g. SIGN_CREDITS_REQUIRED (HTTP 402)
+ *     is CreateJoinRoomResponse -> println(data.signAssist?.state) // joining, joined or refused
+ * }
  * ```
  *
  * ### Platform Notes:
@@ -148,11 +180,14 @@ suspend fun createRoomOnMediaSfu(options: CreateMediaSFUOptions): CreateJoinRoom
         httpClient.post(endpoint) {
             header(HttpHeaders.Authorization, "Bearer ${apiUserName}:${apiKey}")
             contentType(ContentType.Application.Json)
-            setBody(payload)
+            // Typed fields as given, plus `extra` fields the typed ones do not send.
+            setBody(payload.requestBody())
         }
     }.fold(
         onSuccess = { response ->
             val bodyText = response.bodyAsText()
+            // The server's whole reply, as received (mediasfu-request-extra-v1).
+            val raw = parseMediaSfuReply(bodyText)
             if (response.status.isSuccess()) {
                 val data = runCatching {
                     mediaSfuJson.decodeFromString<CreateJoinRoomResponse>(bodyText)
@@ -160,28 +195,41 @@ suspend fun createRoomOnMediaSfu(options: CreateMediaSFUOptions): CreateJoinRoom
 
                 if (data != null) {
                     val normalizedData = data.normalizedForEndpoint(endpoint)
-                    CreateJoinRoomResult(success = true, data = normalizedData)
+                    // participant-rejoin-v1: the host's own credential, so a reload or restart rejoins as the same host.
+                    rememberRejoinCredential(
+                        roomName = normalizedData.roomName,
+                        userName = payload.userName,
+                        secret = normalizedData.secret,
+                        link = normalizedData.link,
+                        publicURL = normalizedData.publicURL
+                    )
+                    CreateJoinRoomResult(success = true, data = normalizedData, raw = raw)
                 } else {
                     CreateJoinRoomResult(
                         success = false,
                         data = CreateJoinRoomError(
                             error = "Unable to parse create room response",
                             success = false
-                        )
+                        ),
+                        raw = raw
                     )
                 }
             } else {
+                // The server's own message and code (for example 402 SIGN_CREDITS_REQUIRED) reach the app.
                 CreateJoinRoomResult(
                     success = false,
-                    data = extractError(bodyText)
+                    data = extractError(bodyText, response.status.value),
+                    raw = raw
                 )
             }
         },
         onFailure = { throwable ->
+            var raw: JsonObject? = null
             val error = when (throwable) {
                 is ResponseException -> {
                     val errorBody = runCatching { throwable.response.bodyAsText() }.getOrNull()
-                    extractError(errorBody)
+                    raw = parseMediaSfuReply(errorBody)
+                    extractError(errorBody, throwable.response.status.value)
                 }
 
                 else -> CreateJoinRoomError(
@@ -190,10 +238,14 @@ suspend fun createRoomOnMediaSfu(options: CreateMediaSFUOptions): CreateJoinRoom
                 )
             }
 
-            CreateJoinRoomResult(success = false, data = error)
+            CreateJoinRoomResult(success = false, data = error, raw = raw)
         }
     )
 }
+
+/** The JSON body a create sends: the typed fields, plus `extra` fields they do not send. */
+internal fun CreateMediaSFURoomOptions.requestBody(): JsonObject =
+    withMediaSfuExtra(mediaSfuJson.encodeToJsonElement(CreateMediaSFURoomOptions.serializer(), this).jsonObject, extra)
 
 internal fun resolveCreateEndpoint(
     localLink: String,
@@ -207,15 +259,19 @@ internal fun resolveCreateEndpoint(
     }
 }
 
-private fun extractError(bodyText: String?): CreateJoinRoomError {
+internal fun extractError(bodyText: String?, status: Int? = null): CreateJoinRoomError {
     if (bodyText.isNullOrBlank()) {
-        return CreateJoinRoomError(error = "Unknown error", success = false)
+        return CreateJoinRoomError(
+            error = if (status != null) "HTTP error! Status: $status" else "Unknown error",
+            success = false,
+            status = status
+        )
     }
 
     val parsed = runCatching {
         mediaSfuJson.decodeFromString<CreateJoinRoomError>(bodyText)
     }.getOrNull()
 
-    return parsed?.copy(success = parsed.success ?: false)
-        ?: CreateJoinRoomError(error = bodyText, success = false)
+    return parsed?.copy(success = parsed.success ?: false, status = status)
+        ?: CreateJoinRoomError(error = bodyText, success = false, status = status)
 }

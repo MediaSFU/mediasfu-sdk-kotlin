@@ -515,6 +515,11 @@ class MediasfuGenericState internal constructor(
     internal var options: MediasfuGenericOptions,
 ) {
     private val _validated = MutableStateFlow(parameters.validated)
+
+    // participant-rejoin-v1: "You joined from another tab or device." prompt and its "Use this one" action.
+    private val _sessionReplacedPrompt = MutableStateFlow(false)
+    val sessionReplacedPrompt: StateFlow<Boolean> = _sessionReplacedPrompt.asStateFlow()
+    private var sessionReplacedUseThisOne: (suspend () -> Unit)? = null
     val validated: StateFlow<Boolean> = _validated.asStateFlow()
 
     // Session counter - increments on each new meeting to force UI recomposition
@@ -963,6 +968,18 @@ class MediasfuGenericState internal constructor(
                 recording.refresh()
             }
         }
+        // breakout-rooms-v2: a participant's view follows their own room page.
+        parameters.breakoutPageOpener = { page, breakRoom ->
+            generatePageContent(
+                GeneratePageContentOptions(
+                    page = page,
+                    parameters = pageContentParameters,
+                    breakRoom = breakRoom,
+                    inBreakRoom = breakRoom >= 0
+                )
+            )
+            propagateParameterChanges()
+        }
         // Wire up alert state callback for Compose reactivity
         // Use scope.launch to ensure state changes happen on the Compose/main thread
         parameters.onAlertStateChanged = { message, type, duration ->
@@ -1328,6 +1345,36 @@ class MediasfuGenericState internal constructor(
             }
         }
 
+        // participant-rejoin-v1: a newer connection of this participant took over (another tab or device). Say so and
+        // never rejoin on our own; "Use this one" reconnects with the credentials this connection used.
+        registerSocketListener(socket, "session-replaced") { payload ->
+            val rejoinRoom = room.roomName
+            val rejoinMember = room.member
+            val rejoinPasscode = room.adminPasscode
+            val rejoinLevel = room.islevel.ifBlank { "0" }
+            val rejoinApiUserName = resolveApiUserName()
+            val rejoinToken = room.apiToken
+            com.mediasfu.sdk.socket.sessionReplaced(
+                com.mediasfu.sdk.socket.SessionReplacedOptions(
+                    data = payload,
+                    showPrompt = { useThisOne ->
+                        sessionReplacedUseThisOne = useThisOne
+                        _sessionReplacedPrompt.value = true
+                    },
+                    useThisOne = {
+                        connectAndValidate(
+                            roomName = rejoinRoom,
+                            member = rejoinMember,
+                            adminPasscode = rejoinPasscode,
+                            islevel = rejoinLevel,
+                            apiUserName = rejoinApiUserName,
+                            apiToken = rejoinToken
+                        )
+                    }
+                )
+            )
+        }
+
         registerSocketListener(socket, "allMembers") { payload ->
             handleAllMembersEvent(payload)
         }
@@ -1640,7 +1687,41 @@ class MediasfuGenericState internal constructor(
         }
     }
 
+    /** "Use this one" on the session-replaced prompt: take the room back with this connection's credentials. */
+    fun useThisSessionAfterReplaced() {
+        _sessionReplacedPrompt.value = false
+        com.mediasfu.sdk.socket.clearSessionReplaced()
+        val takeOver = sessionReplacedUseThisOne ?: return
+        sessionReplacedUseThisOne = null
+        scope.launch {
+            runCatching { closeAndReset() }
+            takeOver()
+        }
+    }
+
+    /** "Close" on the session-replaced prompt: leave the room here (the other tab or device keeps it). */
+    fun dismissSessionReplaced() {
+        _sessionReplacedPrompt.value = false
+        sessionReplacedUseThisOne = null
+        scope.launch {
+            runCatching { closeAndReset() }
+            updateValidated(false)
+            parameters.reset()
+            propagateParameterChanges()
+        }
+    }
+
     private suspend fun handleDisconnectEvent() {
+        // participant-rejoin-v1: another tab or device took over; the session-replaced prompt already explained it
+        // and offers "Use this one", so this expected disconnect is not reported and the room stays until it closes.
+        if (com.mediasfu.sdk.socket.wasSessionReplaced()) {
+            clearActiveSocketSignature()
+            connectGuardMutex.withLock {
+                ongoingConnectJob = null
+                ongoingJoinSignature = null
+            }
+            return
+        }
         // CRITICAL: Call closeAndReset BEFORE disconnect - matches Flutter exactly
         // This resets all state variables like youAreHost, youAreCoHost, streams, etc.
         try {
@@ -1770,6 +1851,7 @@ class MediasfuGenericState internal constructor(
 
     val options = SocketPersonJoinedOptions(
             name = name,
+            displayName = data.displayName ?: room.participants.firstOrNull { it.name == name }?.displayName,
             showAlert = ShowAlert { message, type, duration ->
                 showAlert(message, type, duration)
             }
@@ -2136,7 +2218,13 @@ class MediasfuGenericState internal constructor(
             newRoom = coreData.newRoom,
             members = coreData.members,
             breakoutRooms = coreData.breakoutRooms,
-            status = coreData.status
+            status = coreData.status,
+            endsAt = coreData.endsAt,
+            serverNow = coreData.serverNow,
+            timerSeconds = coreData.timerSeconds,
+            endReason = coreData.endReason,
+            timerOnly = coreData.timerOnly,
+            hostBreakoutRoom = coreData.hostBreakoutRoom
         )
 
         val options = BreakoutRoomUpdatedOptions(
@@ -6051,6 +6139,8 @@ class MediasfuGenericState internal constructor(
                 get() = { rooms -> breakout.updateBreakoutRooms(rooms.toModelRooms()) }
             override val updateMeetingDisplayType: (String) -> Unit
                 get() = display::updateMeetingDisplayType
+            override val updatePrevMeetingDisplayType: (String) -> Unit
+                get() = display::updatePrevMeetingDisplayType
             
             override fun getUpdatedAllParams(): BreakoutRoomsModalParameters {
                 return this
@@ -6507,7 +6597,7 @@ class MediasfuGenericState internal constructor(
                 var lastFailureMessage: String? = null
                 while (attempt < attemptsAllowed) {
                     attempt++
-                    val (success, failureMessage) = attemptSocketAcquisition(
+                    val (success, failureMessage, retryable) = attemptSocketAcquisition(
                         normalizedLink = normalizedLink,
                         normalizedUser = normalizedUser,
                         effectiveToken = effectiveToken,
@@ -6520,6 +6610,8 @@ class MediasfuGenericState internal constructor(
                     }
                     lastFailureMessage = failureMessage
                     clearActiveSocketSignature()
+                    // A refusal that cannot succeed with the same credentials is not retried.
+                    if (!retryable) break
                     if (attempt < attemptsAllowed && !silent) {
                     }
                 }
@@ -6542,7 +6634,7 @@ class MediasfuGenericState internal constructor(
         effectiveToken: String,
         normalizedKey: String,
         normalizedMember: String
-    ): Pair<Boolean, String?> {
+    ): Triple<Boolean, String?, Boolean> {
         return try {
             val params = AutoConnectParameters(
                 state = this,
@@ -6564,12 +6656,15 @@ class MediasfuGenericState internal constructor(
             )
             val connected = isSocketConnected(connectivity.socket)
             if (connected) {
-                true to null
+                Triple(true, null, true)
             } else {
-                false to "Unable to establish socket connection."
+                Triple(false, "Unable to establish socket connection.", true)
             }
+        } catch (error: com.mediasfu.sdk.socket.MediaSocketConnectException) {
+            Logger.w("MediaSFU-openSocket", error.message)
+            Triple(false, error.userMessage, error.retryable)
         } catch (error: Throwable) {
-            false to (error.message ?: "Failed to connect to MediaSFU.")
+            Triple(false, error.message ?: "Failed to connect to MediaSFU.", true)
         }
     }
 
@@ -6616,17 +6711,15 @@ class MediasfuGenericState internal constructor(
 
         val socketUrl = appendCredentialQuery(baseUrl, apiUserName, apiToken, apiKey)
         val socket = createSocketManager()
-        // Match the React and Flutter clients: the media socket is ready only
-        // after the node emits its connection-success event.
-        val config = SocketConfig(
-            transports = listOf("websocket"),
-            waitForConnectionSuccess = true
+        // Match the React and Flutter clients: the media socket is ready only after the node emits
+        // connection-success; a connection-rejected { reason, stage } refusal throws MediaSocketConnectException.
+        com.mediasfu.sdk.socket.connectMediaSocket(
+            socket = socket,
+            url = socketUrl,
+            config = SocketConfig(transports = listOf("websocket")),
+            link = baseUrl
         )
-        val result = socket.connect(socketUrl, config)
-        if (result.isFailure) {
-            Logger.w("MediaSFU-openSocket", "Native media socket connection failed")
-        }
-        return if (result.isSuccess) socket else null
+        return socket
     }
 
     private fun resolveSocketBaseUrl(link: String): String {
@@ -8023,6 +8116,13 @@ class DisplayState(private val parameters: MediasfuParameters, private val notif
         }
         meetingDisplayType = value
         parameters.meetingDisplayType = value
+        notifier()
+    }
+
+    fun updatePrevMeetingDisplayType(value: String) {
+        if (prevMeetingDisplayType == value) return
+        prevMeetingDisplayType = value
+        parameters.prevMeetingDisplayType = value
         notifier()
     }
 
@@ -10040,6 +10140,7 @@ fun rememberMediasfuGenericState(options: MediasfuGenericOptions): MediasfuGener
             state.parameters.onOtherGridStreamsUpdated = null
             state.parameters.onAudioOnlyStreamsUpdated = null
             state.parameters.onRecordingStateChanged = null
+            state.parameters.breakoutPageOpener = null
             options.onToggleAudio = null
             options.onToggleVideo = null
             options.onToggleScreenShare = null
@@ -10492,6 +10593,7 @@ internal fun MediasfuGenericContent(state: MediasfuGenericState, modifier: Modif
                         ConfigureWhiteboardModal(state)
                         ConfirmExitModal(state)
                         ConfirmHereModal(state)
+                        SessionReplacedDialog(state)
                     }
 
                     AlertBanner(
@@ -12146,7 +12248,7 @@ private fun EmbeddedParticipantRow(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = participant.name.firstOrNull()?.uppercase() ?: "?",
+                    text = participant.label.firstOrNull()?.uppercase() ?: "?",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
@@ -12154,7 +12256,7 @@ private fun EmbeddedParticipantRow(
             
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = participant.name + if (isCurrentUser) " (You)" else "",
+                    text = participant.label + if (isCurrentUser) " (You)" else "",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium
                 )
@@ -14120,16 +14222,38 @@ private fun MainContainerInline(state: MediasfuGenericState) {
     }
 }
 
+/** participant-rejoin-v1: "You joined from another tab or device." with Close and Use this one (teal, no purple). */
+@Composable
+private fun SessionReplacedDialog(state: MediasfuGenericState) {
+    val visible by state.sessionReplacedPrompt.collectAsState()
+    if (!visible) return
+    AlertDialog(
+        onDismissRequest = { state.dismissSessionReplaced() },
+        title = { Text(com.mediasfu.sdk.socket.SESSION_REPLACED_MESSAGE) },
+        text = { Text(com.mediasfu.sdk.socket.SESSION_REPLACED_DETAIL) },
+        dismissButton = {
+            TextButton(onClick = { state.dismissSessionReplaced() }) { Text("Close") }
+        },
+        confirmButton = {
+            Button(
+                onClick = { state.useThisSessionAfterReplaced() },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0D9488), contentColor = Color.White)
+            ) { Text("Use this one") }
+        }
+    )
+}
+
 @Composable
 private fun MiniAudioOverlay(
     miniAudios: List<MediaSfuUIComponent>,
     modifier: Modifier = Modifier
 ) {
     val audioItems = miniAudios.mapNotNull { it as? MiniAudio }.filter { it.isVisible }
+    val screenAudioItems = miniAudios.mapNotNull { it as? com.mediasfu.sdk.ui.components.display.ScreenAudioCard }
     val dragOffset = remember { mutableStateOf(Offset.Zero) }
 
     AnimatedVisibility(
-        visible = audioItems.isNotEmpty(),
+        visible = audioItems.isNotEmpty() || screenAudioItems.isNotEmpty(),
         enter = fadeIn(animationSpec = TweenSpec(durationMillis = 150)),
         exit = fadeOut(animationSpec = TweenSpec(durationMillis = 150)),
         modifier = modifier
@@ -14149,6 +14273,9 @@ private fun MiniAudioOverlay(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            items(screenAudioItems, key = { card -> card.id }) { card ->
+                card.Render()
+            }
             items(audioItems, key = { mini -> mini.options.name }) { mini ->
                 mini.renderCompose()
             }

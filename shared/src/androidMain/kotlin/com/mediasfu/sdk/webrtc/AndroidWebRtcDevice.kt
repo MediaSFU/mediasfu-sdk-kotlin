@@ -138,6 +138,10 @@ class AndroidWebRtcDevice private constructor(
 
         fun getInstance(context: Context): AndroidWebRtcDevice {
             val appContext = context.applicationContext
+            // participant-rejoin-v1: keep rejoin credentials across app restarts (unless the app set its own store).
+            com.mediasfu.sdk.methods.utils.MediasfuRejoinCredentials.installPlatformStorage(
+                com.mediasfu.sdk.methods.utils.SharedPreferencesKeyValueStorage(appContext)
+            )
             ensureMediasoupInitialized(appContext)
             ensurePeerConnectionInitialized(appContext)
             return INSTANCE ?: synchronized(this) {

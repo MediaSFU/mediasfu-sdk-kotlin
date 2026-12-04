@@ -148,6 +148,9 @@ class MediaSfuEngineTest {
         engine.getParameters().member = "TestHost"
         engine.getParameters().shared = false
         engine.getParameters().shareScreenStarted = false
+        // No platform device, as on Android unit tests. On iOS the real device would start ReplayKit on the
+        // main queue, which the test thread is blocking, so the call would never return.
+        engine.getParameters().device = null
         
         val result = engine.startScreenSharing()
         

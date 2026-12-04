@@ -28,6 +28,10 @@ data class ResponseJoinRoom(
     val suspended: Boolean? = null,
     val noAdmin: Boolean? = null,
     val capacity: Int? = null,
+    /** screen-audio-v1: the room accepts a shared tab's or screen's sound. */
+    val supportsScreenAudio: Boolean? = null,
+    /** participant-rejoin-v1: refused because a newer connection of this participant holds the room. */
+    val sessionReplaced: Boolean? = null,
 )
 
 /**

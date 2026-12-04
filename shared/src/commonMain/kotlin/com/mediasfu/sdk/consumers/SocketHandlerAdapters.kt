@@ -154,6 +154,17 @@ private class MediasfuProducerClosedParameters(
             closeAndResize(options)
         }
 
+    override val participants: List<com.mediasfu.sdk.model.Participant>
+        get() = backing.participants
+
+    override val removeScreenAudio: (String) -> Unit
+        get() = { producerId ->
+            backing.audioOnlyStreams = backing.audioOnlyStreams.filterNot {
+                (it as? com.mediasfu.sdk.ui.components.display.ScreenAudioCard)?.remoteProducerId == producerId
+            }
+            backing.updateAllAudioStreams(backing.allAudioStreams.filterNot { it.producerId == producerId })
+        }
+
     override fun getUpdatedAllParams(): SocketProducerClosedParameters =
         MediasfuProducerClosedParameters(backing)
 }

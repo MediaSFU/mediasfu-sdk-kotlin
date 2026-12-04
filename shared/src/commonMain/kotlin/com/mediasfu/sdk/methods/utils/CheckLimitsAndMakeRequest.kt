@@ -2,6 +2,8 @@ package com.mediasfu.sdk.methods.utils
 import com.mediasfu.sdk.util.Logger
 
 import com.mediasfu.sdk.socket.SocketManager
+import com.mediasfu.sdk.socket.MediaSocketConnectException
+import com.mediasfu.sdk.socket.MediaSocketConnectPhase
 import kotlinx.coroutines.delay
 import kotlinx.datetime.Clock
 import kotlinx.coroutines.sync.Mutex
@@ -23,6 +25,13 @@ internal object CheckLimitsRateLimiter {
             }
             history.add(currentTime)
             return@withLock true
+        }
+    }
+
+    /** Gives back the most recent request of [username]: a connection that never opened is not counted. */
+    suspend fun release(username: String) {
+        mutex.withLock {
+            requestLog[username]?.let { history -> if (history.isNotEmpty()) history.removeAt(history.lastIndex) }
         }
     }
 
@@ -179,6 +188,11 @@ suspend fun checkLimitsAndMakeRequest(options: CheckLimitsAndMakeRequestOptions)
         }
 
         
+    } catch (e: MediaSocketConnectException) {
+        // The caller shows e.userMessage and skips retries for permanent refusals. A transport that never opened
+        // (offline, firewall) does not use up one of the five requests a minute.
+        if (e.phase == MediaSocketConnectPhase.BEFORE_OPEN) CheckLimitsRateLimiter.release(options.apiUserName)
+        throw e
     } catch (e: Exception) {
         Logger.e("CheckLimitsAndMakeRe", "Error checking limits and making request: ${e.message}")
     }

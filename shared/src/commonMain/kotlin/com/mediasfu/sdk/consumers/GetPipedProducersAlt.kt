@@ -101,7 +101,10 @@ suspend fun getPipedProducersAlt(options: GetPipedProducersAltOptions) {
             }
         }
 
-        val extractedProducerIds = extractProducerIds(producerIds)
+        val extractedEntries = extractProducerEntries(producerIds)
+        // Screen-share audio is tagged by the server; remember it before the consumer resumes.
+        extractedEntries.forEach { MediasfuScreenAudio.markProducer(it.id, it.mediaTag) }
+        val extractedProducerIds = extractedEntries.map { it.id }
         val responseShape = summarizeProducerAckShape(producerIds)
 
         Logger.d(
@@ -144,7 +147,9 @@ suspend fun getPipedProducersAlt(options: GetPipedProducersAltOptions) {
 
 data class BootstrapProducerEntry(
     val id: String,
-    val screenShareHint: Boolean = false
+    val screenShareHint: Boolean = false,
+    /** The server's `mediaTag` (e.g. "screen-audio"), when the entry carried one. */
+    val mediaTag: String? = null
 )
 
 internal fun extractProducerIds(response: Any?): List<String> =
@@ -191,7 +196,8 @@ private fun collectProducerEntries(
                 entries += BootstrapProducerEntry(
                     id = directId,
                     screenShareHint = keyHint.contains("screen", ignoreCase = true) ||
-                        idKey.contains("screen", ignoreCase = true)
+                        idKey.contains("screen", ignoreCase = true),
+                    mediaTag = value["mediaTag"] as? String
                 )
             }
 

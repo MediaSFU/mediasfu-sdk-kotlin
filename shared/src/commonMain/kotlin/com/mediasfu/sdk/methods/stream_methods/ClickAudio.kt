@@ -148,7 +148,6 @@ suspend fun clickAudio(options: ClickAudioOptions) {
         var hasAudioPermission = parameters.hasAudioPermission
         var audioPaused = parameters.audioPaused
         var audioAlreadyOn = parameters.audioAlreadyOn
-        val audioOnlyRoom = parameters.audioOnlyRoom
         val recordStarted = parameters.recordStarted
         val recordResumed = parameters.recordResumed
         val recordPaused = parameters.recordPaused
@@ -194,14 +193,8 @@ suspend fun clickAudio(options: ClickAudioOptions) {
         val resumeSendTransportAudio = parameters.resumeSendTransportAudio
 
         
-        if (audioOnlyRoom) {
-            showAlert?.invoke(
-                "You cannot turn on your camera in an audio-only event.",
-                "danger",
-                3000
-            )
-            return
-        }
+        // Audio-only rooms exist for the microphone, so audioOnlyRoom never blocks it here (it only blocks cameras, in
+        // clickVideo / switchUserVideo). An early return copied from the camera path used to leave everyone muted.
         
         if (audioAlreadyOn) {
             // Check and alert before turning off

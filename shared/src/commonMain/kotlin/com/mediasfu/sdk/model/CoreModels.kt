@@ -201,10 +201,14 @@ data class Participant(
     val videoID: String = "",
     val ScreenID: String? = null,
     val ScreenOn: Boolean = false,
+    /** Producer id of the screen-share audio this participant publishes (screen-audio-v1), if any. */
+    val ScreenAudioID: String? = null,
     val islevel: String? = null,
     val isAdmin: Boolean = false,
     val isHost: Boolean = false,
     val name: String,
+    /** Readable name for labels (up to 80 characters); [name] stays the member identity. */
+    val displayName: String? = null,
     val muted: Boolean = false,
     val isBanned: Boolean = false,
     val isSuspended: Boolean = false,
@@ -215,7 +219,11 @@ data class Participant(
     @Serializable(with = FlexibleRequestListSerializer::class)
     val requests: List<Request> = emptyList(),
     val extra: JsonObject = JsonObject(emptyMap())
-)
+) {
+    /** The name to show people: [displayName] when present, otherwise [name]. */
+    val label: String
+        get() = displayName?.trim()?.takeIf { it.isNotEmpty() } ?: name
+}
 
 @Serializable
 data class MediaStreamDescriptor(
@@ -296,7 +304,8 @@ data class UserWaitingData(
 
 @Serializable
 data class PersonJoinedData(
-    val name: String? = null
+    val name: String? = null,
+    val displayName: String? = null
 )
 
 @Serializable
@@ -1008,7 +1017,14 @@ data class BreakoutRoomUpdatedData(
     val newRoom: Int? = null,
     val members: List<Participant> = emptyList(),
     val breakoutRooms: List<List<@Contextual BreakoutParticipant>> = emptyList(),
-    val status: String? = null
+    val status: String? = null,
+    /** breakout-rooms-v2 timer and room fields; absent from older servers. */
+    val endsAt: Long? = null,
+    val serverNow: Long? = null,
+    val timerSeconds: Int? = null,
+    val endReason: String? = null,
+    val timerOnly: Boolean? = null,
+    val hostBreakoutRoom: Int? = null
 ) {
     companion object
 }
@@ -1045,7 +1061,13 @@ fun BreakoutRoomUpdatedData.Companion.fromMap(map: Map<String, Any?>): BreakoutR
         newRoom = (map["newRoom"] as? Number)?.toInt(),
         members = members,
         breakoutRooms = breakoutRooms,
-        status = map["status"] as? String
+        status = map["status"] as? String,
+        endsAt = (map["endsAt"] as? Number)?.toLong(),
+        serverNow = (map["serverNow"] as? Number)?.toLong(),
+        timerSeconds = (map["timerSeconds"] as? Number)?.toInt(),
+        endReason = map["endReason"] as? String,
+        timerOnly = map["timerOnly"]?.let { it == true || it.toString() == "true" },
+        hostBreakoutRoom = (map["hostBreakoutRoom"] as? Number)?.toInt()
     )
 }
 

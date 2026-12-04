@@ -60,6 +60,8 @@ abstract class BreakoutRoomsModalParameters {
     abstract val updateNewParticipantAction: (String) -> Unit
     abstract val updateBreakoutRooms: (List<List<BreakoutParticipant>>) -> Unit
     abstract val updateMeetingDisplayType: (String) -> Unit
+    /** Keeps the display type in state when the host starts rooms (breakout v2). */
+    open val updatePrevMeetingDisplayType: (String) -> Unit = {}
     
     abstract fun getUpdatedAllParams(): BreakoutRoomsModalParameters
 }
@@ -293,30 +295,22 @@ fun validateBreakoutRooms(
     breakoutRooms: List<List<BreakoutParticipant>>,
     itemPageLimit: Int,
     showAlert: ShowAlert?,
-    onCanStart: (Boolean) -> Unit = {}
+    onCanStart: (Boolean) -> Unit = {},
+    allowEmptyRooms: Boolean = false
 ): Boolean {
     if (breakoutRooms.isEmpty()) {
         onCanStart(false)
         return false
     }
 
-    if (breakoutRooms.any { it.isEmpty() }) {
-        showAlert?.invoke("All rooms must have at least one participant.", "danger", 3000)
-        onCanStart(false)
-        return false
-    }
-
-    breakoutRooms.forEach { room ->
-        val names = room.map { it.name }
-        if (names.size != names.distinct().size) {
-            showAlert?.invoke("Duplicate participant names found in a room.", "danger", 3000)
-            onCanStart(false)
-            return false
-        }
-    }
-
-    if (breakoutRooms.any { it.size > itemPageLimit }) {
-        showAlert?.invoke("Room exceeds capacity limit of $itemPageLimit.", "danger", 3000)
+    // The server's own rules and sentences (breakout-rooms-v2); an edit of running rooms may leave a room empty.
+    val check = com.mediasfu.sdk.methods.breakout_rooms_methods.validateBreakoutRoomPlan(
+        rooms = breakoutRooms.map { room -> room.map { it.name } },
+        itemPageLimit = itemPageLimit,
+        allowEmptyRooms = allowEmptyRooms
+    )
+    if (!check.ok) {
+        showAlert?.invoke(check.reason ?: "Rooms validation failed", "danger", 3000)
         onCanStart(false)
         return false
     }

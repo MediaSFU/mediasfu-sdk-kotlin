@@ -80,11 +80,24 @@ internal class IOSVirtualBackgroundProcessor : VirtualBackgroundProcessor {
         private const val FRAME_INTERVAL_MS = 1000.0 / TARGET_FPS.toDouble()
         private const val DEFAULT_WIDTH = 720
         private const val DEFAULT_HEIGHT = 1280
+
+        /**
+         * One Core Image context shared by every processor (Apple recommends reusing it). Null when this device
+         * cannot create one: with no Metal device, CIContext() returns nil, which used to crash the constructor.
+         */
+        internal val sharedCiContext: CIContext? by lazy {
+            val metal = runCatching {
+                MTLCreateSystemDefaultDevice()?.let { device ->
+                    CIContext.contextWithMTLDevice(device as objcnames.protocols.MTLDeviceProtocol)
+                }
+            }.getOrNull()
+            metal ?: runCatching { CIContext.contextWithOptions(null) }.getOrNull()
+        }
     }
 
-    private val ciContext = MTLCreateSystemDefaultDevice()?.let { device ->
-        CIContext.contextWithMTLDevice(device as objcnames.protocols.MTLDeviceProtocol)
-    } ?: CIContext()
+    private val ciContext: CIContext = requireNotNull(sharedCiContext) {
+        "Core Image cannot render on this device; check VirtualBackgroundProcessorFactory.isSupported() first"
+    }
     private val request = VNGeneratePersonSegmentationRequest().apply {
         // Fast quality is ~3x faster than Balanced on simulator/older devices with minimal
         // visible quality difference for typical conference backgrounds.

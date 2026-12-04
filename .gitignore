@@ -58,6 +58,7 @@ local.properties
 
 # Session notes, gap reports, handoff docs, audit tracking, parity matrices
 # These are developer working documents and must not appear in public releases.
+.codex-notes/
 IOS_SESSION_SUMMARY.md
 IOS_XCODE_UNBLOCK.md
 IOS_SWIFT_PENDING_AUDIT.md

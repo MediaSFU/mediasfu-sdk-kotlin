@@ -11,7 +11,10 @@ import com.mediasfu.sdk.webrtc.MediaStreamTrack
 import com.mediasfu.sdk.webrtc.OutboundAudioStatsProvider
 import com.mediasfu.sdk.webrtc.ProducerSource
 import com.mediasfu.sdk.webrtc.WebRtcProducer
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -151,14 +154,16 @@ class ConnectSendTransportAudioTest {
 
     @Test
     fun testUpdateMicLevelUsesOutboundStatsProvider() = runTest {
-        var lastLevel = 0.0
+        val firstLevel = CompletableDeferred<Double>()
         updateMicLevel(TestStatsProducer(0.5), updateAudioLevel = { level ->
-            lastLevel = level
+            firstLevel.complete(level)
         })
 
-        delay(350)
+        // updateMicLevel samples on Dispatchers.Default in real time, while delay() inside runTest is virtual
+        // and returns at once, so wait (in real time) for the first sample.
+        val level = withContext(Dispatchers.Default) { withTimeout(5_000) { firstLevel.await() } }
 
-        assertTrue(lastLevel > 127.5)
+        assertTrue(level > 127.5)
     }
     
     @Test

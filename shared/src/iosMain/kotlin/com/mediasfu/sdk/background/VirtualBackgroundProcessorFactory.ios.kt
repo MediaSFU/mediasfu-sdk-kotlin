@@ -15,10 +15,14 @@ actual object VirtualBackgroundProcessorFactory {
 
     /**
      * Virtual background is supported on iOS 15+ via the Vision framework.
-     * VNGeneratePersonSegmentationRequest is unavailable on earlier OS versions.
+     * VNGeneratePersonSegmentationRequest is unavailable on earlier OS versions. It also needs a Core Image
+     * context, which a device with no Metal support may not provide.
      */
+    actual fun isSupported(): Boolean =
+        isOsSupported() && IOSVirtualBackgroundProcessor.sharedCiContext != null
+
     @OptIn(ExperimentalForeignApi::class)
-    actual fun isSupported(): Boolean {
+    private fun isOsSupported(): Boolean {
         val version = cValue<NSOperatingSystemVersion> {
             majorVersion = 15
             minorVersion = 0
@@ -29,7 +33,7 @@ actual object VirtualBackgroundProcessorFactory {
 
     /**
      * Create an IOSVirtualBackgroundProcessor on iOS 15+.
-     * Returns null on iOS 14.x where Vision segmentation is unavailable.
+     * Returns null when [isSupported] is false.
      */
     actual fun create(context: Any?): VirtualBackgroundProcessor? {
         return if (isSupported()) IOSVirtualBackgroundProcessor() else null

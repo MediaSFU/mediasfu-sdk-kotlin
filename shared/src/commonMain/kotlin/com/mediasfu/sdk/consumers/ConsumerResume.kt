@@ -298,6 +298,26 @@ suspend fun consumerResume(options: ConsumerResumeOptions) {
         val prepopulateUserMedia = updatedParams.prepopulateUserMedia
 
         if (kind == "audio") {
+            // Screen-share audio: play it with its own card, never as the sharer's voice (no name, speaker or grid
+            // state).
+            if (MediasfuScreenAudio.isScreenAudioProducer(remoteProducerId, participants)) {
+                audioOnlyStreams.removeAll {
+                    (it as? com.mediasfu.sdk.ui.components.display.ScreenAudioCard)?.remoteProducerId == remoteProducerId
+                }
+                audioOnlyStreams.add(
+                    com.mediasfu.sdk.ui.components.display.ScreenAudioCard(
+                        remoteProducerId = remoteProducerId,
+                        ownerName = MediasfuScreenAudio.ownerName(remoteProducerId, participants),
+                        consumer = consumer
+                    )
+                )
+                updateAudioOnlyStreams(audioOnlyStreams)
+                allAudioStreams.removeAll { it.producerId == remoteProducerId }
+                allAudioStreams.add(Stream(producerId = remoteProducerId, stream = stream))
+                updateAllAudioStreams(allAudioStreams)
+                return
+            }
+
             // ----- Handling Audio Resumption -----
 
             // Find participant with audioID == remoteProducerId

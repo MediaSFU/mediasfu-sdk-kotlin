@@ -43,7 +43,7 @@ fun Stream.toDisplayComponent(
     val displayName = when {
         isCurrentUser && currentMemberLevel == "2" && eventType != EventType.CHAT -> "You (Host)"
         isCurrentUser -> "You"
-        participant?.name?.isNotBlank() == true -> participant.name
+        participant?.name?.isNotBlank() == true -> participant.label
         !this.name.isNullOrBlank() -> this.name
         else -> this.producerId
     }

@@ -1,6 +1,7 @@
 package com.mediasfu.sdk.methods.utils
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 /**
  * Represents the successful response from creating or joining a room.
@@ -13,7 +14,9 @@ data class CreateJoinRoomResponse(
     val publicURL: String,
     val link: String,
     val secret: String,
-    val success: Boolean
+    val success: Boolean,
+    /** The sign-language assistant's state, when the create asked for `signAssist`. */
+    val signAssist: SignAssistCreateResult? = null
 )
 
 /**
@@ -22,7 +25,11 @@ data class CreateJoinRoomResponse(
 @Serializable
 data class CreateJoinRoomError(
     val error: String,
-    val success: Boolean? = null
+    val success: Boolean? = null,
+    /** The server's refusal code, when it sent one (for example "SIGN_CREDITS_REQUIRED" or "region-unavailable"). */
+    val code: String? = null,
+    /** The HTTP status of a refused request. */
+    val status: Int? = null
 )
 
 /**
@@ -32,7 +39,13 @@ data class CreateJoinRoomError(
  */
 data class CreateJoinRoomResult(
     val data: Any? = null,
-    val success: Boolean
+    val success: Boolean,
+    /**
+     * The server's whole JSON reply, as received, on success and on refusal: read reply fields this SDK does not type
+     * yet (as a plain map with [mediaSfuPlainMapOf]). Null when the request never reached the server or the reply was
+     * not a JSON object.
+     */
+    val raw: JsonObject? = null
 )
 
 /**
@@ -95,6 +108,7 @@ suspend fun createJoinRoom(
                 val safeRoomAction = payload.stringValue("safeRoomAction")?.ifBlank { null } ?: "kick"
                 val dataBuffer = payload.boolValue("dataBuffer") ?: false
                 val bufferType = payload.stringValue("bufferType")?.ifBlank { null } ?: "all"
+                val signAssist = payload.signAssistValue("signAssist")
 
                 val createOptions = CreateMediaSFURoomOptions(
                     action = "create",
@@ -109,7 +123,10 @@ suspend fun createJoinRoom(
                     autoStartSafeRoom = autoStartSafeRoom,
                     safeRoomAction = safeRoomAction,
                     dataBuffer = dataBuffer,
-                    bufferType = bufferType
+                    bufferType = bufferType,
+                    signAssist = signAssist,
+                    // Fields this mapping does not read (and a nested `extra` map) are sent as they are.
+                    extra = mediaSfuExtraFrom(payload, CREATE_PAYLOAD_KEYS)
                 )
 
                 createRoomOnMediaSfu(
@@ -139,7 +156,8 @@ suspend fun createJoinRoom(
                     meetingID = meetingId,
                     userName = userName,
                     adminPasscode = adminPasscode,
-                    islevel = isLevel
+                    islevel = isLevel,
+                    extra = mediaSfuExtraFrom(payload, JOIN_PAYLOAD_KEYS)
                 )
 
                 joinRoomOnMediaSfu(
@@ -159,6 +177,14 @@ suspend fun createJoinRoom(
         errorResult("Failed to ${action} room: ${error.message ?: "Unknown error"}")
     }
 }
+
+/** Keys [createJoinRoom] reads itself, or that only steer the client (where to send the request). */
+private val CLIENT_PAYLOAD_KEYS = setOf("localLink", "link", "cloudRoomsEndpoint", "roomsEndpoint")
+private val CREATE_PAYLOAD_KEYS = CLIENT_PAYLOAD_KEYS + setOf(
+    "action", "userName", "duration", "capacity", "scheduledDate", "secureCode", "eventType", "recordOnly", "safeRoom",
+    "autoStartSafeRoom", "safeRoomAction", "dataBuffer", "bufferType", "signAssist"
+)
+private val JOIN_PAYLOAD_KEYS = CLIENT_PAYLOAD_KEYS + setOf("action", "userName", "meetingID", "roomName", "islevel", "adminPasscode")
 
 internal fun Map<String, Any?>.stringValue(key: String): String? {
     val raw = this[key] ?: return null
@@ -193,6 +219,25 @@ private fun Map<String, Any?>.longValue(key: String): Long? {
     return when (raw) {
         is Number -> raw.toLong()
         is String -> raw.trim().toDoubleOrNull()?.toLong()
+        else -> null
+    }
+}
+
+/** `true` or a map of { signers, avatar, voice, required }, as the REST API takes it; anything else is not asked. */
+internal fun Map<String, Any?>.signAssistValue(key: String): SignAssistOptions? {
+    return when (val raw = this[key]) {
+        true -> SignAssistOptions()
+        is SignAssistOptions -> raw
+        is Map<*, *> -> {
+            @Suppress("UNCHECKED_CAST")
+            val map = raw as Map<String, Any?>
+            SignAssistOptions(
+                signers = (map["signers"] as? List<*>)?.map { it.toString() },
+                avatar = map["avatar"] as? Boolean,
+                voice = map["voice"] as? Boolean,
+                required = map["required"] as? Boolean
+            )
+        }
         else -> null
     }
 }
