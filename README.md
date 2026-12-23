@@ -39,11 +39,53 @@
 
 # MediaSFU Kotlin SDK
 
-**Real-time video conferencing for Android & Kotlin Multiplatform** — drop-in solution with pre-built UI or full customization.
+**Real-time video conferencing for Android** — drop-in solution with pre-built UI or full customization.
 
 📖 **[Full Documentation →](README_FULL.md)** | [Translation voice selection](docs/translation-voices.md) | [Apple translation validation](docs/apple-translation-validation.md) | 🌐 **[mediasfu.com](https://www.mediasfu.com/)**
 
 ---
+
+## Sign language in every conversation
+
+<a href="https://mediasfu.com/sign-language"><img align="right" width="220" src="https://mediasfu.com/images/usecases/sign-assist-signer-560.webp" alt="A woman signs hello to her camera"></a>
+
+Deaf and hearing people meet in the same room, each in their own language.
+
+- **Speech becomes signing.** A 3D avatar signs what people say, in American (ASL) or British Sign Language (BSL).
+- **Signing becomes captions and a voice (beta).** Someone signs ASL to an ordinary camera, one sign at a time for now. Everyone reads it, and can hear it, in English or over 90 other languages.
+- **One field on your server.** Your app doesn't change: the room it already shows has the avatar and the captions.
+
+```js
+// On your server, with your account's API key
+import { randomUUID } from 'node:crypto';
+
+const response = await fetch('https://mediasfu.com/v1/rooms/', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${process.env.MEDIASFU_API_USERNAME}:${process.env.MEDIASFU_API_KEY}`,
+    'Idempotency-Key': randomUUID(),
+  },
+  body: JSON.stringify({
+    action: 'create', userName: 'dana', duration: 60, capacity: 10, eventType: 'conference',
+    signAssist: {
+      signers: ['dana'],
+      avatar: true,
+      voice: true, // also speak what is signed
+      outputLanguage: 'es', // captions and voice from signing; English when left out
+    },
+  }),
+});
+const room = await response.json(); // room.signAssist.state is "joining" or "joined"
+```
+
+`signers` are the user names whose signing is read. For BSL, use `signLanguage: 'bfi'` with `signers: []`: the avatar signs
+what is said.
+
+In meetings from $0.06 a minute for the avatar alone. This example, with one person signing, the avatar and the voice, is
+$0.25 a minute. On any paid plan, and we turn it on for your account when you ask. [All prices](https://mediasfu.com/docs/usage/sign-assist-pricing/)
+
+**[See it](https://mediasfu.com/sign-language)** · **[API](https://mediasfu.com/sign-language-api)** · **[Guide](https://mediasfu.com/docs/usage/sign-assist/)** · **[Request access](https://mediasfu.com/support)**
 
 ## ⚡ Quick Start (2 Minutes)
 
@@ -53,13 +95,13 @@
 // build.gradle.kts (app level)
 dependencies {
     // For Android-only projects (recommended):
-    implementation("com.mediasfu:mediasfu-sdk-android:1.0.12")
+    implementation("com.mediasfu:mediasfu-sdk-android:1.0.11")
     
     // For Kotlin Multiplatform projects, add this dependency to androidMain.
 }
 ```
 
-Version 1.0.12 is published as the Android artifact. Apple framework distribution remains separate; this Maven release does not include Apple binaries.
+Version 1.0.11 is the newest one on Maven Central. Apple framework distribution remains separate; this Maven release does not include Apple binaries.
 
 The Android SDK supplies `com.mediasfu:mediasoup-client:1.0.9` transitively. Do not add or pin an older client version.
 
@@ -70,29 +112,66 @@ The Android SDK supplies `com.mediasfu:mediasoup-client:1.0.9` transitively. Do 
 ### 2. Use It
 
 ```kotlin
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import com.mediasfu.sdk.methods.MediasfuParameters
+import com.mediasfu.sdk.model.Credentials
 import com.mediasfu.sdk.ui.mediasfu.MediasfuGeneric
 import com.mediasfu.sdk.ui.mediasfu.MediasfuGenericOptions
-import com.mediasfu.sdk.model.Credentials
+import com.mediasfu.sdk.webrtc.WebRtcFactory
 
 @Composable
-fun App() {
-    // Option 1: No credentials (testing/demo)
-    MediasfuGeneric()
-    
-    // Development only: direct MediaSFU Cloud credentials
-    // MediasfuGeneric(
-    //     options = MediasfuGenericOptions(
-    //         credentials = Credentials(apiUserName = "your_username", apiKey = "your_api_key")
-    //     )
-    // )
+fun RoomScreen() {
+    val context = LocalContext.current
+
+    // Android asks the person, and only your app can show that question.
+    var asked by remember { mutableStateOf(false) }
+    val ask = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { asked = true }
+    LaunchedEffect(Unit) {
+        ask.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
+    }
+
+    // Without this device the room connects, but the camera and the microphone never start.
+    val parameters = remember(context) {
+        MediasfuParameters().apply { device = WebRtcFactory.createDevice(context) }
+    }
+
+    if (asked) {
+        MediasfuGeneric(
+            options = MediasfuGenericOptions(
+                // For your own device only: they can be read out of an app.
+                credentials = Credentials(
+                    apiUserName = "your-api-username",
+                    apiKey = "your-64-character-api-key",
+                ),
+                sourceParameters = parameters,
+            )
+        )
+    }
 }
 ```
+
+With credentials the room opens a Create / Join form. To keep the key on your server, leave `credentials` out, pass
+`createMediaSFURoom` and `joinMediaSFURoom` that ask your server, and add `preJoinPageWidget = { PreJoinPage(it) }`
+(`com.mediasfu.sdk.ui.mediasfu.PreJoinPage`), or the room opens a page that asks for an existing room's token.
 
 ### 3. Run
 
 ```bash
-./gradlew :androidApp:installDebug
+./gradlew :app:installDebug
 ```
+
+`app` is the usual module name. Add the permissions [below](#android-permissions) first.
 
 **Done!** You have a full-featured video conferencing app with:
 - ✅ Video & audio streaming
@@ -111,7 +190,7 @@ fun App() {
 ```kotlin
 dependencies {
     // For Android-only projects (recommended):
-    implementation("com.mediasfu:mediasfu-sdk-android:1.0.12")
+    implementation("com.mediasfu:mediasfu-sdk-android:1.0.11")
     
     // For Kotlin Multiplatform projects, add this dependency to androidMain.
 }
@@ -165,22 +244,15 @@ Import and use components directly — no boilerplate:
 
 ```kotlin
 import com.mediasfu.sdk.ui.AudioGrid
-import com.mediasfu.sdk.ui.FlexibleGrid
 import com.mediasfu.sdk.ui.components.display.AudioGridOptions
-import com.mediasfu.sdk.ui.components.display.FlexibleGridOptions
 
 @Composable
 fun CustomLayout(parameters: MediasfuParameters) {
-    // Just like Flutter/React!
     AudioGrid(AudioGridOptions(
         participants = parameters.participants,
         columnsPerRow = 3
     ))
     
-    FlexibleGrid(FlexibleGridOptions(
-        parameters = parameters,
-        columns = 2
-    ))
 }
 ```
 
@@ -210,30 +282,32 @@ fun App() {
 }
 ```
 
-### Mode 2: Custom UI with MediaSFU Backend
+### Mode 2: Your own room screen
+
+The form stays ours, the room screen is yours. `state` holds the room and its actions:
 
 ```kotlin
 @Composable
-fun App() {
-    var parameters by remember { mutableStateOf<MediasfuParameters?>(null) }
-    
-    // Hidden MediaSFU backend
+fun App(parameters: MediasfuParameters) {
     MediasfuGeneric(
-        options = options.copy(returnUI = false),
-        onParametersUpdate = { parameters = it }
+        options = MediasfuGenericOptions(
+            credentials = credentials,
+            sourceParameters = parameters,
+            defaultEventType = EventType.CHAT,
+            customComponent = { state ->
+                Column {
+                    Text("People: ${state.room.participants.size}")
+                    Button(onClick = state::toggleAudio) { Text("Microphone") }
+                    Button(onClick = state::toggleVideo) { Text("Camera") }
+                    Button(onClick = { state.exitSession() }) { Text("Leave") }
+                }
+            },
+        )
     )
-    
-    // Your custom UI
-    parameters?.let { params ->
-        Column {
-            Text("Room: ${params.roomName}")
-            Button(onClick = { params.clickVideo(params) }) {
-                Text(if (params.videoAlreadyOn) "Stop Video" else "Start Video")
-            }
-        }
-    }
 }
 ```
+
+In conference and webinar rooms our control bar stays under your screen.
 
 ### Mode 3: Render the standard UI from an engine-owned state
 
@@ -259,23 +333,6 @@ Create the state once and render either `MediasfuGeneric` or
 reconnection, and teardown remain owned by that single state. For a fully custom
 interface, continue to use headless parameters and component overrides.
 
-### Mode 4: Replace Specific Components
-
-```kotlin
-@Composable
-fun CustomMainScreen(parameters: MediasfuParameters) {
-    Column {
-        FlexibleVideo(FlexibleVideoOptions(parameters = parameters))
-        FlexibleGrid(FlexibleGridOptions(parameters = parameters))
-    }
-}
-
-MediasfuGeneric(
-    options = options,
-    customComponent = { CustomMainScreen(it) }
-)
-```
-
 ### Headless controller and live media
 
 Use the UI-independent controller when your app owns every Compose surface:
@@ -300,12 +357,15 @@ val allAudio = snapshot.media.audioStreams
 
 Polling and Compose rendering must call `engine.getCurrentParams()` for a pure read. `getUpdatedAllParams()` is retained for update/publication workflows and should not be used as a getter. `updateSourceParameters` is dispatched from Compose effects, after composition.
 
-For a headless Cloud flow, surface pre-join failures in your own UI:
+To skip the form, name the room yourself. `returnUI = false` hides only the form: the room screen still shows. Failures
+arrive in `onPreJoinError`:
 
 ```kotlin
 val options = MediasfuGenericOptions(
     returnUI = false,
-    noUIPreJoinOptions = noUiOptions,
+    noUIPreJoinOptionsJoin = mapOf(
+        "action" to "join", "meetingID" to roomName, "userName" to "guest",
+    ),
     onPreJoinError = { message ->
         uiState.update { it.copy(errorMessage = message) }
     }
